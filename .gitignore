@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+state.json
+*.log
+shots/
+ax-cache.json
+last-shot.png
+*.sock

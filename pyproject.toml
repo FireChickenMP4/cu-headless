@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cu-headless"
+version = "0.1.0"
+description = "Isolated headless X11 + AT-SPI computer-use CLI with frame diffing, global coordinate grids, and action batching."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+cu-headless = "cu_pkg.cli:main"
+cu = "cu_pkg.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cu_pkg*"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+# Pinned to correctness rules; CI should not drift with ruff default changes
+select = ["E4", "E7", "E9", "F"]
