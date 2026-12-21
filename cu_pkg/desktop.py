@@ -238,7 +238,7 @@ def _start_isolated_a11y(
     started: list[subprocess.Popen],
     cleanup_files: list[Path],
     atspi_log: Path,
-    cache_dir: Path,
+    runtime_dir: Path,
 ) -> tuple[bool, str | None]:
     dbus_bin = shutil.which("dbus-daemon")
     launcher_bin = find_atspi_bin("at-spi-bus-launcher")
@@ -255,7 +255,7 @@ def _start_isolated_a11y(
         ]
         return False, f"missing components: {', '.join(missing)}"
 
-    dbus_sock = cache_dir / f"dbus-{num}.sock"
+    dbus_sock = runtime_dir / f"dbus-{num}.sock"
     dbus_sock.unlink(missing_ok=True)
     dbus_addr = f"unix:path={dbus_sock}"
 
@@ -629,7 +629,7 @@ def _start_session_unlocked(
 
         dbus_ok = False
         if enable_a11y:
-            dbus_ok, err = _start_isolated_a11y(st, num, started, cleanup_files, p.atspi_log, p.cache_dir)
+            dbus_ok, err = _start_isolated_a11y(st, num, started, cleanup_files, p.atspi_log, p.runtime_dir)
             if not dbus_ok:
                 warn(f"isolated D-Bus unavailable, falling back to Xvfb-only mode: {err}")
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from . import a11y, desktop, input_ops, vision
 from .core import (
     DEFAULT_MAX_NODES,
+    DEFAULT_SIZE,
     CuError,
     CuTimeoutError,
     die,
@@ -86,24 +87,28 @@ class Session:
         cls,
         name: str | None = None,
         *,
-        size: str = "1600x1000",
+        size: str | None = None,
         display: str | None = None,
-        a11y_enabled: bool = True,
+        a11y_enabled: bool | None = None,
         allow_no_auth: bool = False,
         auto_stop: bool = False,
     ) -> "Session":
         if name is not None:
             validate_session(name)
-        explicit_flags = {"size", "a11y" if a11y_enabled else "no_a11y"}
+        explicit_flags: set[str] = set()
+        if size is not None:
+            explicit_flags.add("size")
         if display is not None:
             explicit_flags.add("display")
+        if a11y_enabled is not None:
+            explicit_flags.add("a11y" if a11y_enabled else "no_a11y")
         if allow_no_auth:
             explicit_flags.add("allow_no_auth")
         res = desktop.start_session(
             name=name,
             display=display,
-            size=parse_size(size),
-            enable_a11y=a11y_enabled,
+            size=parse_size(size) if size is not None else DEFAULT_SIZE,
+            enable_a11y=True if a11y_enabled is None else a11y_enabled,
             allow_no_auth=allow_no_auth,
             explicit_flags=explicit_flags,
         )

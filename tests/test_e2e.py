@@ -113,9 +113,10 @@ def main():
         # Mismatched start options on an already-running named session must fail loudly
         r_conflict = run_cu(["-s", primary_sess, "start", "--size", "800x600"], env, check=False)
         assert r_conflict.returncode != 0 and "restart" in r_conflict.stderr, r_conflict.stderr
-        # Verify private runtime_dir (0700) and stripped host credential env vars
+        # Verify private runtime_dir (0700), private dbus_sock inside runtime_dir, and allowlist env hygiene
         rt_dir = Path(state["runtime_dir"])
         assert rt_dir.is_dir() and (rt_dir.stat().st_mode & 0o777) == 0o700, rt_dir
+        assert Path(state["dbus_sock"]).parent == rt_dir, state["dbus_sock"]
         env_probe_file = tmp / "env-probe.json"
         env_with_creds = dict(env)
         env_with_creds["SSH_AUTH_SOCK"] = "/tmp/fake-ssh-agent.sock"
@@ -612,7 +613,7 @@ def main():
         assert not (tmp / f"cache/sessions/{second_sess}").exists()
         assert not Path("/tmp/.X97-lock").exists()
         assert not Path("/tmp/.X11-unix/X97").exists()
-        assert not (tmp / f"cache/sessions/{primary_sess}/dbus-97.sock").exists()
+        assert not (tmp / f"cache/sessions/{primary_sess}/run/dbus-97.sock").exists()
         assert not (tmp / f"cache/sessions/{primary_sess}/xauth").exists()
         assert json.loads(run_cu(["sessions", "--json"], env).stdout) == []
         print("[OK] stop --all --purge cleaned active, cache-only, orphan dirs, and sockets")

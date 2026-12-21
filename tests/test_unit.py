@@ -346,6 +346,11 @@ class TestCoreAndSessions(unittest.TestCase):
             s = Session.start(size="1280x800", allow_no_auth=True)
         self.assertEqual(s.name, "s-abc123")
         self.assertTrue(m_start.call_args.kwargs["allow_no_auth"])
+        self.assertEqual(m_start.call_args.kwargs["explicit_flags"], {"size", "allow_no_auth"})
+
+        with mock.patch("cu_pkg.desktop.start_session", return_value=fake_res) as m_start2:
+            Session.start("s-abc123")
+        self.assertEqual(m_start2.call_args.kwargs["explicit_flags"], set())
 
     def test_target_arg_parser_and_launch_shell_quoting(self):
         opts, pos = input_ops._parse_target_args(["--text", "Save", "--nth", "2"])

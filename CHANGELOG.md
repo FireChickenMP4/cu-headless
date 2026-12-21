@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.1 (2026-12-21)
+
+- **Private D-Bus socket placement**: moved each session's `dbus-<N>.sock` into the session's `0700` `XDG_RUNTIME_DIR` (`cache/sessions/<name>/run/`) instead of the session cache directory.
+- **Idempotent `Session.start()` defaults**: `Session.start(name)` no longer marks omitted `size` / `a11y_enabled` defaults as explicit flags, so re-attaching to an existing session with custom geometry works without raising a settings conflict.
+- **Documentation wording**: tightened `README.md` env-allowlist phrasing from "never leaked" to "not inherited by default" to match the non-sandbox boundary.
+
 ## v0.1.0 (2026-12-21)
 
 Initial public release of `cu-headless` (isolated headless X11 + AT-SPI computer-use CLI, Python Code Mode API, and Agent Skill).

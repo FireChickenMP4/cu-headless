@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cu-headless"
-version = "0.1.0"
+version = "0.1.1"
 description = "Isolated headless X11 + AT-SPI computer-use CLI with frame diffing, global coordinate grids, and action batching."
 readme = "README.md"
 license = { file = "LICENSE" }
