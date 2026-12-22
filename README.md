@@ -42,7 +42,7 @@ pipx install --system-site-packages --python /usr/bin/python3 git+https://github
 
 This installs **`cu-headless`** as the primary command plus **`cu`** as a short alias (use `cu-headless` if your environment already ships traditional Unix `uucp` `cu`).
 
-Prebuilt wheels and sdists are built by the `Release Artifacts` GitHub Actions workflow on version tags (download the workflow artifacts or run `python3 -m build` locally, then attach them to a GitHub Release); install a wheel into a `--system-site-packages` environment with `pipx install --system-site-packages --python /usr/bin/python3 <wheel-url-or-path>` or `uv pip install`.
+Prebuilt wheels and sdists are built by the `Release Artifacts` GitHub Actions workflow; pushing a `v*` tag automatically creates/uploads the GitHub Release assets using the built-in `GITHUB_TOKEN` (workflow dispatch only uploads build artifacts). Install a release wheel into a `--system-site-packages` environment with `pipx install --system-site-packages --python /usr/bin/python3 <wheel-url-or-path>` or `uv pip install`.
 
 Link the bundled Agent Skill to the installed CLI version:
 
