@@ -118,15 +118,27 @@ def main():
         assert rt_dir.is_dir() and (rt_dir.stat().st_mode & 0o777) == 0o700, rt_dir
         assert Path(state["dbus_sock"]).parent == rt_dir, state["dbus_sock"]
         env_probe_file = tmp / "env-probe.json"
+        env_file = tmp / "extra.env"
+        env_file.write_text("FROM_FILE=file_val\nOVERRIDE_ME=from_file\n", encoding="utf-8")
         env_with_creds = dict(env)
         env_with_creds["SSH_AUTH_SOCK"] = "/tmp/fake-ssh-agent.sock"
         env_with_creds["PULSE_SERVER"] = "unix:/tmp/fake-pulse"
         env_with_creds["OPENAI_API_KEY"] = "sk-fake-secret"
+        env_with_creds["STEAM_COMPAT_TEST"] = "inherited_val"
+        env_with_creds["OVERRIDE_ME"] = "from_inherit"
         run_cu(
             [
                 "launch",
+                "--inherit-env",
+                "STEAM_COMPAT_*",
+                "--inherit-env",
+                "OVERRIDE_ME",
+                "--env-file",
+                str(env_file),
                 "--env",
                 "EXPLICIT_OK=yes",
+                "--env",
+                "OVERRIDE_ME=from_cli",
                 sys.executable,
                 "-c",
                 (
@@ -136,6 +148,9 @@ def main():
                     "'pulse': os.environ.get('PULSE_SERVER'), "
                     "'secret': os.environ.get('OPENAI_API_KEY'), "
                     "'explicit': os.environ.get('EXPLICIT_OK'), "
+                    "'inherited': os.environ.get('STEAM_COMPAT_TEST'), "
+                    "'from_file': os.environ.get('FROM_FILE'), "
+                    "'override': os.environ.get('OVERRIDE_ME'), "
                     "'xdg': os.environ.get('XDG_RUNTIME_DIR')"
                     "}))"
                 ),
@@ -149,6 +164,9 @@ def main():
         env_probe = json.loads(env_probe_file.read_text(encoding="utf-8"))
         assert env_probe["ssh"] is None and env_probe["pulse"] is None and env_probe["secret"] is None, env_probe
         assert env_probe["explicit"] == "yes", env_probe
+        assert env_probe["inherited"] == "inherited_val", env_probe
+        assert env_probe["from_file"] == "file_val", env_probe
+        assert env_probe["override"] == "from_cli", env_probe
         assert env_probe["xdg"] == str(rt_dir), env_probe
         # Strict option validation on status/ls/doctor (including trailing -s hint without double parens)
         r_trail_s = run_cu(["status", "-s", "foo"], env, check=False)
@@ -293,8 +311,14 @@ def main():
             r_ax_unch = run_cu(["ax", "--app", "mousepad", "--interactive", "--diff"], env).stdout.strip()
             assert r_ax_unch == "[unchanged] ax", r_ax_unch
 
-            # Record baseline then open File menu -> diff must detect localized change
-            run_cu(["shot"], env)
+            # Record baseline, save an archival shot with --no-baseline, then open File menu -> --diff and --diff-against
+            base_png = tmp / "base_before_menu.png"
+            run_cu(["shot", "-o", str(base_png)], env)
+            arch_png = tmp / "archival_no_base.png"
+            run_cu(["shot", "-o", str(arch_png), "--no-baseline"], env)
+            assert arch_png.is_file()
+            r_same_against = run_cu(["shot", "--diff-against", str(base_png)], env)
+            assert "[unchanged]" in r_same_against.stdout, r_same_against.stdout
             r_click = run_cu(["click", "--ref", str(file_ref)], env)
             assert "at " in r_click.stdout, r_click.stdout
             r_diff = ""

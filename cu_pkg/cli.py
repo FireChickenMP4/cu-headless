@@ -26,20 +26,20 @@ Lifecycle & diagnostics:
   doctor [--json]
 
 Apps & windows:
-  launch [--wait] [--timeout S] [--cwd DIR] [--env KEY=VAL] [--shell] [--] <cmd...>
-  wait [--window REGEX | --ax REGEX [--app REGEX] [--interactive] | --pid PID | --stable] [--timeout S] [--json]
+  launch [--wait] [--timeout S] [--cwd DIR] [--env KEY=VAL] [--env-file PATH] [--inherit-env PAT] [--shell] [--] <cmd...>
+  wait [--window REGEX | --ax REGEX [--app REGEX] [--interactive] | --pid PID | --stable [--crop SPEC] | --pixel-change [--crop SPEC]] [--timeout S] [--json]
   ls [--json]
   focus <window-id> | --ref <N> | --text <STR> [--nth N]
   close <window-id>
-  movewin <window-id> <x> <y> <w> <h>
+  movewin <window-id> (<x> <y> <w> <h> | --fit)
 
 Accessibility tree (preferred):
   ax [--app REGEX] [--window REGEX] [--depth N] [--max-nodes N] [--interactive] [--all] [--diff] [--json]
   act <ref> [action]
 
 Vision & clipboard:
-  shot [-o PATH] [--window ID] [--crop WxH+X+Y|x,y,w,h] [--scale S] [--grid [STEP]]
-  shot --diff [--pad 24] [--scale S] [--grid [STEP]] [-o PATH]
+  shot [-o PATH] [--no-baseline] [--window ID] [--crop WxH+X+Y|x,y,w,h] [--scale S] [--grid [STEP]]
+  shot --diff [--diff-against PATH] [--no-baseline] [--pad 24] [--scale S] [--grid [STEP]] [-o PATH]
   ocr <png> [--lang chi_sim+eng]
   clip [get | set <text...> | set -]
 

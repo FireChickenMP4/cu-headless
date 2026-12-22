@@ -9,6 +9,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -232,6 +233,16 @@ def _cleanup_started(procs: list[subprocess.Popen], files: list[Path]):
             pass
 
 
+def _dbus_socket_path(runtime_dir: Path, num: int, max_len: int = 100) -> tuple[Path, Path | None]:
+    """Return (socket_path, optional_fallback_dir) fitting Linux AF_UNIX SUN_LEN (108 bytes)."""
+    cand = runtime_dir / f"dbus-{num}.sock"
+    if len(str(cand).encode("utf-8")) <= max_len:
+        return cand, None
+    # Long session names or custom CU_CACHE_DIR can exceed SUN_LEN; create a private 0700 short dir
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f"cu-{os.getuid()}-", dir="/tmp"))
+    return tmp_dir / f"d{num}.sock", tmp_dir
+
+
 def _start_isolated_a11y(
     st: dict,
     num: int,
@@ -255,12 +266,14 @@ def _start_isolated_a11y(
         ]
         return False, f"missing components: {', '.join(missing)}"
 
-    dbus_sock = runtime_dir / f"dbus-{num}.sock"
+    dbus_sock, dbus_sock_dir = _dbus_socket_path(runtime_dir, num)
     dbus_sock.unlink(missing_ok=True)
     dbus_addr = f"unix:path={dbus_sock}"
 
     local_procs: list[subprocess.Popen] = []
     local_files: list[Path] = [dbus_sock]
+    if dbus_sock_dir is not None:
+        local_files.append(dbus_sock_dir)
     with open(atspi_log, "ab") as alog:
         dbus_proc = subprocess.Popen(
             [dbus_bin, "--session", f"--address={dbus_addr}", "--nofork"],
@@ -288,6 +301,8 @@ def _start_isolated_a11y(
     st["dbus_pid"] = dbus_proc.pid
     st["dbus_addr"] = dbus_addr
     st["dbus_sock"] = str(dbus_sock)
+    if dbus_sock_dir is not None:
+        st["dbus_sock_dir"] = str(dbus_sock_dir)
     return True, None
 
 
@@ -802,6 +817,8 @@ def _stop_session_unlocked(sess: str, purge: bool = False):
             fp.unlink(missing_ok=True)
         except OSError:
             pass
+    if st and st.get("dbus_sock_dir"):
+        shutil.rmtree(Path(st["dbus_sock_dir"]), ignore_errors=True)
     shutil.rmtree(p.runtime_dir, ignore_errors=True)
     if purge:
         shutil.rmtree(p.cache_dir, ignore_errors=True)

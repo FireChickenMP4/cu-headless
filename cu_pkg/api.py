@@ -252,10 +252,15 @@ class Session:
                 interval=interval,
             )
 
-    def wait_stable(self, *, timeout: float = 5.0, interval: float = 0.25) -> float:
+    def wait_stable(self, *, timeout: float = 5.0, interval: float = 0.25, crop: str | None = None) -> float:
         with self._scoped():
             st = require_state()
-            return vision.wait_screen_stable(st, timeout=timeout, interval=interval)
+            return vision.wait_screen_stable(st, timeout=timeout, interval=interval, crop=crop)
+
+    def wait_pixel_change(self, *, timeout: float = 10.0, interval: float = 0.25, crop: str | None = None) -> float:
+        with self._scoped():
+            st = require_state()
+            return vision.wait_pixel_change(st, timeout=timeout, interval=interval, crop=crop)
 
     def click(
         self,
@@ -381,6 +386,10 @@ class Session:
         with self._scoped():
             return _capture_stdout(input_ops.cmd_movewin, [str(window_id), str(x), str(y), str(w), str(h)])
 
+    def fitwin(self, window_id: int | str) -> str:
+        with self._scoped():
+            return _capture_stdout(input_ops.cmd_movewin, [str(window_id), "--fit"])
+
     def clip_get(self) -> str:
         with self._scoped():
             st = require_state()
@@ -400,6 +409,8 @@ class Session:
         scale: float | None = None,
         grid: int | bool = False,
         diff: bool = False,
+        diff_against: str | None = None,
+        no_baseline: bool = False,
         pad: int | None = None,
     ) -> str:
         args: list[str] = []
@@ -413,6 +424,10 @@ class Session:
             args.extend(["--scale", str(scale)])
         if diff:
             args.append("--diff")
+        if diff_against is not None:
+            args.extend(["--diff-against", diff_against])
+        if no_baseline:
+            args.append("--no-baseline")
         if pad is not None:
             args.extend(["--pad", str(pad)])
         if grid is True:

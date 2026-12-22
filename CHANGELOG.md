@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.0 (2026-12-22)
+
+- **Decoupled screenshot diff baselines**: added `shot --no-baseline` (avoid overwriting `last-shot.png` when saving archival screenshots) and `shot --diff-against PATH` (compare the live display against an explicit reference PNG without mutating the rolling baseline).
+- **Batch environment forwarding for `launch`**: added repeatable `--inherit-env PATTERN` (supports wildcards such as `STEAM_COMPAT_*` while never overriding protected session-isolation vars) and `--env-file PATH` (precedence: `--inherit-env` < `--env-file` < `--env`).
+- **Window clipping visibility & fit**: `ls` / `ls --json` now computes `visible_rect` and `clipped` (annotated with `[clipped]` in text output when a window extends beyond the Xvfb display); added `movewin <id> --fit` (and `Session.fitwin`) to fit oversized windows into the session geometry.
+- **Canvas / game visual wait primitives**: added `wait --pixel-change [--crop SPEC]` (and `Session.wait_pixel_change`) plus `wait --stable --crop SPEC` for non-AT-SPI apps (Unity/IMGUI/canvas).
+- **Socket path length guard & version check**: `_dbus_socket_path()` automatically falls back to a private `0700` directory (`/tmp/cu-<uid>-*/d<N>.sock`) if `runtime_dir/dbus-<N>.sock` would exceed Linux `SUN_LEN`, and unit tests verify `pyproject.toml` matches `cu_pkg.__version__`.
+
 ## v0.1.1 (2026-12-21)
 
 - **Private D-Bus socket placement**: moved each session's `dbus-<N>.sock` into the session's `0700` `XDG_RUNTIME_DIR` (`cache/sessions/<name>/run/`) instead of the session cache directory.

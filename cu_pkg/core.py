@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import fnmatch
 import json
 import math
 import os
@@ -51,6 +52,31 @@ ISO_ENV_ALLOWLIST = frozenset(
         "QT_QPA_PLATFORMTHEME",
     }
 )
+
+
+PROTECTED_ISO_ENV_KEYS = frozenset({
+    "DISPLAY",
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "AT_SPI_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "WAYLAND_DISPLAY",
+    "WAYLAND_SOCKET",
+    "NIRI_SOCKET",
+    "SWAYSOCK",
+    "HYPRLAND_INSTANCE_SIGNATURE",
+})
+
+LOCKED_BACKEND_ENV_KEYS = frozenset({
+    "XDG_SESSION_TYPE",
+    "GDK_BACKEND",
+    "QT_QPA_PLATFORM",
+    "ELECTRON_OZONE_PLATFORM_HINT",
+    "SDL_VIDEODRIVER",
+    "MOZ_ENABLE_WAYLAND",
+    "WINIT_UNIX_BACKEND",
+    "CLUTTER_BACKEND",
+})
 
 
 class CuError(Exception):
@@ -417,20 +443,60 @@ def iso_env(st: dict, base_env: dict[str, str] | None = None, extra_env: dict[st
         env["QT_LINUX_ACCESSIBILITY_ALWAYS_ON"] = "1"
         env["NO_AT_BRIDGE"] = "0"
     if extra_env:
-        protected = {
-            "DISPLAY",
-            "XAUTHORITY",
-            "DBUS_SESSION_BUS_ADDRESS",
-            "AT_SPI_BUS_ADDRESS",
-            "XDG_RUNTIME_DIR",
-        }
         for k, v in extra_env.items():
             if v is None:
                 continue
-            if k in protected:
+            if k in PROTECTED_ISO_ENV_KEYS:
                 die(f"cannot override session-isolation env var {k!r} via extra_env")
             env[k] = v
     return env
+
+
+def parse_env_file(path: Path) -> dict[str, str]:
+    """Parse a KEY=VALUE env file, rejecting protected session-isolation keys."""
+    if not path.is_file():
+        die(f"env file not found: {path}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        die(f"failed to read env file {path}: {e}")
+    result: dict[str, str] = {}
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export ") or line.startswith("export\t"):
+            line = line[len("export") :].lstrip()
+        if "=" not in line:
+            die(f"invalid env line in {path}:{lineno}: {line!r}")
+        key, val = line.split("=", 1)
+        key = key.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            die(f"invalid env key in {path}:{lineno}: {key!r}")
+        if key in PROTECTED_ISO_ENV_KEYS:
+            die(f"cannot override session-isolation env var {key!r} in {path}:{lineno}")
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        result[key] = val
+    return result
+
+
+def select_inherited_env(patterns: list[str], base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Select host env vars matching fnmatch patterns while never leaking protected isolation vars."""
+    source = os.environ if base_env is None else base_env
+    out: dict[str, str] = {}
+    for pat in patterns:
+        if not pat or not pat.strip():
+            die("invalid empty --inherit-env pattern")
+        if pat in PROTECTED_ISO_ENV_KEYS:
+            die(f"cannot inherit protected session-isolation env var {pat!r}")
+        for k, v in source.items():
+            if k in PROTECTED_ISO_ENV_KEYS or k in LOCKED_BACKEND_ENV_KEYS:
+                continue
+            if fnmatch.fnmatchcase(k, pat):
+                out[k] = v
+    return out
 
 
 def is_descendant_pid(pid: int, ancestor_pid: int, max_depth: int = 8) -> bool:
@@ -735,13 +801,37 @@ def list_windows(st: dict) -> tuple[list[dict], int | None]:
         if rg.returncode != 0:
             continue
         rows.append(parse_xprop_window(wid_dec, rx.stdout, rg.stdout, active_dec=active_dec))
+    for row in rows:
+        annotate_window_clipping(
+            row,
+            int(st.get("width", DEFAULT_SIZE[0])),
+            int(st.get("height", DEFAULT_SIZE[1])),
+        )
     return rows, active_dec
+
+
+def annotate_window_clipping(w: dict, display_w: int, display_h: int) -> dict:
+    """Annotate a window dict with its on-screen intersection rect and whether it is clipped."""
+    x, y = w["x"], w["y"]
+    width, height = w["width"], w["height"]
+    vx1 = max(0, x)
+    vy1 = max(0, y)
+    vx2 = min(display_w, x + width)
+    vy2 = min(display_h, y + height)
+    vw = max(0, vx2 - vx1)
+    vh = max(0, vy2 - vy1)
+    w["visible_rect"] = [vx1, vy1, vw, vh]
+    w["clipped"] = bool(width > 0 and height > 0 and (vw < width or vh < height))
+    return w
 
 
 def format_window_row(w: dict) -> str:
     mark = "*" if w.get("active") else " "
-    return (
+    row = (
         f"{mark} id={w['id']:<8} pid={w['pid']:<7} "
         f"{w['width']}x{w['height']}+{w['x']}+{w['y']} "
         f"class={w['class']} title={w['title'][:60]}"
     )
+    if w.get("clipped"):
+        row += " [clipped]"
+    return row

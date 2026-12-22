@@ -24,9 +24,11 @@ from .core import (
     iso_env,
     list_windows,
     normalize_combo,
+    parse_env_file,
     parse_positive_float,
     parse_positive_int,
     parse_xy,
+    select_inherited_env,
     paths,
     require_state,
     run,
@@ -140,6 +142,8 @@ def cmd_launch(args: list[str]):
     cwd = os.getcwd()
     use_shell = False
     extra_env: dict[str, str] = {}
+    inherit_patterns: list[str] = []
+    env_files: list[Path] = []
     i = 0
     while i < len(args):
         a = args[i]
@@ -171,13 +175,34 @@ def cmd_launch(args: list[str]):
                 die(f"invalid --env value {val!r} (expected KEY=VALUE)")
             extra_env[parts[0]] = parts[1]
             i += 2
+        elif a == "--env-file":
+            if i + 1 >= len(args):
+                die("--env-file requires a value")
+            env_files.append(Path(args[i + 1]))
+            i += 2
+        elif a == "--inherit-env":
+            if i + 1 >= len(args):
+                die("--inherit-env requires a value")
+            inherit_patterns.append(args[i + 1])
+            i += 2
         else:
             break
     cmd_args = args[i:]
     if not cmd_args:
-        die("usage: cu launch [--wait] [--timeout S] [--cwd DIR] [--env KEY=VAL] [--shell] [--] <command...>")
+        die(
+            "usage: cu launch [--wait] [--timeout S] [--cwd DIR] [--env KEY=VAL] "
+            "[--env-file PATH] [--inherit-env PAT] [--shell] [--] <command...>"
+        )
     if not Path(cwd).is_dir():
         die(f"working directory does not exist or is not a directory: {cwd}")
+
+    # Merge env sources from lowest to highest precedence: inherited < env files < --env
+    merged_env: dict[str, str] = {}
+    if inherit_patterns:
+        merged_env.update(select_inherited_env(inherit_patterns))
+    for fp in env_files:
+        merged_env.update(parse_env_file(fp))
+    merged_env.update(extra_env)
 
     res = launch_app(
         cmd_args,
@@ -185,7 +210,7 @@ def cmd_launch(args: list[str]):
         timeout=timeout,
         cwd=cwd,
         use_shell=use_shell,
-        extra_env=extra_env or None,
+        extra_env=merged_env or None,
     )
     print(f"launched pid={res['pid']}: {res['cmd']}")
     hit = res["window"]
@@ -203,6 +228,8 @@ def cmd_wait(args: list[str]):
     timeout = 10.0
     interval = 0.25
     stable = False
+    pixel_change = False
+    crop: str | None = None
     as_json = False
     i = 0
     while i < len(args):
@@ -243,25 +270,45 @@ def cmd_wait(args: list[str]):
         elif a == "--stable":
             stable = True
             i += 1
+        elif a == "--pixel-change":
+            pixel_change = True
+            i += 1
+        elif a == "--crop":
+            if i + 1 >= len(args):
+                die("--crop requires a value")
+            crop = args[i + 1]
+            i += 2
         elif a == "--json":
             as_json = True
             i += 1
         else:
             die(f"unknown option {a}")
 
+    if pixel_change and (stable or ax_pattern is not None or pattern is not None or target_pid is not None):
+        die("--pixel-change cannot be combined with --stable, --ax, --window, or --pid")
     if stable and (ax_pattern is not None or pattern is not None or target_pid is not None):
         die("--stable cannot be combined with --ax, --window, or --pid")
     if ax_pattern is not None and target_pid is not None:
         die("--ax cannot be combined with --pid")
     if ax_pattern is None and (app_pattern is not None or interactive_only):
         die("--app and --interactive can only be used with --ax")
+    if crop is not None and not (stable or pixel_change):
+        die("--crop can only be used with --stable or --pixel-change")
 
     if stable:
-        elapsed = vision.wait_screen_stable(st, timeout=timeout, interval=interval)
+        elapsed = vision.wait_screen_stable(st, timeout=timeout, interval=interval, crop=crop)
         if as_json:
             print(json.dumps({"stable": True, "elapsed": round(elapsed, 3)}))
         else:
             print(f"stable in {elapsed:.2f}s")
+        return
+
+    if pixel_change:
+        elapsed = vision.wait_pixel_change(st, timeout=timeout, interval=interval, crop=crop)
+        if as_json:
+            print(json.dumps({"changed": True, "elapsed": round(elapsed, 3)}))
+        else:
+            print(f"changed in {elapsed:.2f}s")
         return
 
     if ax_pattern is not None:
@@ -715,8 +762,20 @@ def cmd_close(args: list[str]):
 
 def cmd_movewin(args: list[str]):
     st = require_state()
+    if len(args) == 2 and args[1] == "--fit":
+        wid = args[0]
+        hex_id = wid_hex(wid)
+        env = iso_env(st)
+        # Unmaximize first (best-effort) so the geometry request applies to a restored window
+        run(["wmctrl", "-i", "-r", hex_id, "-b", "remove,maximized_vert,maximized_horz"], env=env)
+        w, h = st["width"], st["height"]
+        r = run(["wmctrl", "-i", "-r", hex_id, "-e", f"0,0,0,{w},{h}"], env=env)
+        if r.returncode != 0:
+            die(f"wmctrl failed: {r.stderr.strip()}")
+        print(f"fitted {wid} -> 0,0 {w}x{h}")
+        return
     if len(args) != 5:
-        die("usage: cu movewin <window-id> <x> <y> <w> <h>")
+        die("usage: cu movewin <window-id> (<x> <y> <w> <h> | --fit)")
     wid, sx, sy, sw, sh = args
     try:
         x, y, w, h = int(sx), int(sy), int(sw), int(sh)

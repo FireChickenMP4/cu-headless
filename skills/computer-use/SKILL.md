@@ -38,23 +38,26 @@ cu-headless [-s NAME] stop [--all] [--purge]
 
 ### Apps, Windows & Accessibility Tree
 ```bash
-cu-headless launch --wait mousepad          # supports --timeout S --cwd DIR --env KEY=VAL --shell (--wait ignores detached `&` wrappers)
+cu-headless launch --wait mousepad          # supports --timeout S --cwd DIR --env KEY=VAL --env-file PATH --inherit-env PAT --shell
 cu-headless wait --window "pattern"         # regex on title/class, or --pid PID
 cu-headless wait --ax "Confirm" --interactive --timeout 5
-cu-headless wait --stable --timeout 5       # wait until frame pixels settle
-cu-headless ls [--json]                     # * marks focused window; id accepts dec or 0x hex
+cu-headless wait --stable [--crop x,y,w,h] --timeout 5      # wait until frame pixels settle
+cu-headless wait --pixel-change [--crop x,y,w,h] --timeout 10  # wait for canvas/game UI change
+cu-headless ls [--json]                     # * marks focused window; [clipped] / visible_rect flags oversized windows
 cu-headless ax [--app REGEX] [--window REGEX] [--interactive] [--depth N] [--max-nodes N] [--all] [--diff] [--json]
 cu-headless act <ref> [action]              # AT-SPI action (click/press/activate/toggle/focus)
 cu-headless focus <window-id> | --ref N | --text STR [--nth N]
-cu-headless movewin <id> <x> <y> <w> <h>    # -1 keeps that field unchanged
+cu-headless movewin <id> (<x> <y> <w> <h> | --fit)  # -1 keeps field unchanged; --fit scales to display geometry
 cu-headless close <id>
 ```
 
 ### Screenshots, Clipboard & OCR
 ```bash
 cu-headless shot --grid                     # overlay global display coordinates (default step 100)
+cu-headless shot -o step1.png --no-baseline --grid  # save archival shot without overwriting diff baseline
 cu-headless shot --window <id> --grid 50    # single window, labels remain global coords
 cu-headless shot --diff --pad 24 --grid     # dirty region only; returns [unchanged] if idle
+cu-headless shot --diff-against step1.png --grid    # diff live screen against explicit reference PNG
 cu-headless shot --crop 400,300,800,500 --scale 0.5 --grid
 cu-headless clip get                        # read isolated clipboard (prefer ctrl+a ctrl+c + clip get)
 cu-headless clip set "text"                 # write isolated clipboard (supports set - from stdin)
@@ -96,4 +99,5 @@ cu-headless hostshot --crop 0,0,1280,800 --scale 0.5
 - **Rendering & compatibility**: `Xvfb` uses software rendering (no GPU). Wayland-only apps cannot run inside `Xvfb`. Check `cu-headless logs app` and `cu-headless logs atspi` when troubleshooting.
 - **Chromium / Electron**: Launch with `--ozone-platform=x11 --disable-gpu --force-renderer-accessibility` to expose web/app AT-SPI trees.
 - **Global flags**: Always pass `-s` / `--session` **before** the subcommand (e.g. `cu-headless -s worker1 status`).
+- **Proton / Wine & canvas apps**: Forward bulk env vars via `launch --env-file proton.env` or `--inherit-env 'STEAM_COMPAT_*' --env PROTON_USE_WINED3D=1`. Unity/IMGUI/canvas apps have no AT-SPI tree — use `shot --grid`, `wait --pixel-change`, `ls` (`[clipped]`), and `movewin <id> --fit`. Note that injected keys (`cu-headless key F8`) reach the app's own native shortcut handlers as well as any mods/overlays.
 - **Host safety**: Never inject input or change focus on the host Wayland session; `hostshot` may capture sensitive content, so prefer `--crop`.

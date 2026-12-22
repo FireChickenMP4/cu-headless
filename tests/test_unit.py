@@ -807,7 +807,114 @@ class TestVisionAndBatch(unittest.TestCase):
             self.assertEqual(cm2.exception.code, 1)
             self.assertIn("boom", json.loads(out_exc.getvalue())["steps"][0]["error"])
 
+    def test_v020_env_file_inherit_clipping_and_dbus_sun_len(self):
+        from cu_pkg.core import annotate_window_clipping, format_window_row, parse_env_file, select_inherited_env
+
+        with tempfile.TemporaryDirectory() as td:
+            ef = Path(td) / "proton.env"
+            ef.write_text(
+                '# comment\n\nexport PROTON_USE_WINED3D="1"\nWINEDLLOVERRIDES=\'version=n,b\'\nPLAIN=ok\n',
+                encoding="utf-8",
+            )
+            parsed = parse_env_file(ef)
+            self.assertEqual(
+                parsed,
+                {"PROTON_USE_WINED3D": "1", "WINEDLLOVERRIDES": "version=n,b", "PLAIN": "ok"},
+            )
+            bad_ef = Path(td) / "bad.env"
+            bad_ef.write_text("DISPLAY=:0\n", encoding="utf-8")
+            with self.assertRaises(CuError):
+                parse_env_file(bad_ef)
+
+        base = {
+            "STEAM_COMPAT_DATA_PATH": "/tmp/pfx",
+            "STEAM_COMPAT_CLIENT_INSTALL_PATH": "/opt",
+            "DISPLAY": ":0",
+            "WAYLAND_DISPLAY": "wayland-1",
+            "XDG_SESSION_TYPE": "wayland",
+            "OTHER": "x",
+        }
+        picked = select_inherited_env(["STEAM_COMPAT_*", "*"], base_env=base)
+        self.assertEqual(picked["STEAM_COMPAT_DATA_PATH"], "/tmp/pfx")
+        self.assertEqual(picked["OTHER"], "x")
+        self.assertNotIn("DISPLAY", picked)
+        self.assertNotIn("WAYLAND_DISPLAY", picked)
+        self.assertNotIn("XDG_SESSION_TYPE", picked)
+        with self.assertRaises(CuError):
+            select_inherited_env(["DISPLAY"], base_env=base)
+        with self.assertRaises(CuError):
+            select_inherited_env(["WAYLAND_DISPLAY"], base_env=base)
+
+        w_fit = annotate_window_clipping({"id": 1, "pid": 2, "x": 10, "y": 20, "width": 600, "height": 400, "class": "a", "title": "t"}, 1280, 720)
+        self.assertFalse(w_fit["clipped"])
+        self.assertEqual(w_fit["visible_rect"], [10, 20, 600, 400])
+        self.assertNotIn("[clipped]", format_window_row(w_fit))
+
+        w_clip = annotate_window_clipping({"id": 1, "pid": 2, "x": 0, "y": 0, "width": 1280, "height": 1024, "class": "a", "title": "game"}, 1280, 720)
+        self.assertTrue(w_clip["clipped"])
+        self.assertEqual(w_clip["visible_rect"], [0, 0, 1280, 720])
+        self.assertIn("[clipped]", format_window_row(w_clip))
+
+        short_rt = Path("/tmp/short/run")
+        self.assertEqual(desktop._dbus_socket_path(short_rt, 100), (short_rt / "dbus-100.sock", None))
+        long_rt = Path("/tmp/" + "a" * 95 + "/run")
+        fb, fb_dir = desktop._dbus_socket_path(long_rt, 100)
+        try:
+            self.assertIsNotNone(fb_dir)
+            self.assertEqual(fb.parent, fb_dir)
+            self.assertEqual(fb_dir.stat().st_mode & 0o777, 0o700)
+            self.assertLessEqual(len(str(fb).encode("utf-8")), 100)
+        finally:
+            if fb_dir is not None:
+                import shutil
+
+                shutil.rmtree(fb_dir, ignore_errors=True)
+
+    def test_v020_wait_pixel_change_crop_and_movewin_fit(self):
+        from PIL import Image
+        from cu_pkg import vision
+        from cu_pkg.core import CuTimeoutError
+
+        def png_bytes(color):
+            buf = io.BytesIO()
+            Image.new("RGB", (100, 100), color).save(buf, "PNG")
+            return buf.getvalue()
+
+        frames = [png_bytes((10, 10, 10)), png_bytes((10, 10, 10)), png_bytes((220, 220, 220))]
+        with mock.patch("cu_pkg.vision.capture_root_png_bytes", side_effect=frames), \
+             mock.patch("cu_pkg.vision.time.sleep"):
+            elapsed = vision.wait_pixel_change({"display": ":99"}, timeout=2.0, interval=0.05, crop="10,10,40,40")
+        self.assertGreaterEqual(elapsed, 0.0)
+
+        same = png_bytes((10, 10, 10))
+        with mock.patch("cu_pkg.vision.capture_root_png_bytes", return_value=same), \
+             mock.patch("cu_pkg.vision.time.sleep"):
+            with self.assertRaises(CuTimeoutError):
+                vision.wait_pixel_change({"display": ":99"}, timeout=0.02, interval=0.01)
+        with self.assertRaises(CuError):
+            vision.wait_pixel_change({"display": ":99"}, timeout=0)
+        with self.assertRaises(CuError):
+            vision.wait_screen_stable({"display": ":99"}, interval=-1)
+
+        with mock.patch("cu_pkg.input_ops.require_state", return_value={"display": ":99", "width": 1280, "height": 720}):
+            with self.assertRaises(CuError):
+                input_ops.cmd_wait(["--crop", "0,0,10,10", "--window", "foo"])
+            with self.assertRaises(CuError):
+                input_ops.cmd_wait(["--stable", "--pixel-change"])
+            with mock.patch("cu_pkg.input_ops.run", return_value=mock.Mock(returncode=0, stderr="")) as m_run:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    input_ops.cmd_movewin(["0x10", "--fit"])
+                self.assertIn("fitted 0x10 -> 0,0 1280x720", out.getvalue())
+                self.assertTrue(any("-e" in call.args[0] and "0,0,0,1280,720" in call.args[0] for call in m_run.call_args_list))
+
     def test_cli_version(self):
+        import re
+
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        m = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), __version__)
         for bin_name in ("cu-headless", "cu"):
             r = subprocess.run([str(ROOT / bin_name), "--version"], capture_output=True, text=True, check=True)
             self.assertIn(__version__, r.stdout)

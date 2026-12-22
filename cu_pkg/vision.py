@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import math
 import os
 import re
 import struct
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from .core import (
     MAX_AUTO_SHOTS,
+    CuTimeoutError,
     atomic_write_bytes,
     die,
     iso_env,
@@ -213,24 +215,47 @@ def capture_root_png_bytes(st: dict, timeout: float = 15) -> bytes:
     return r.stdout
 
 
+def _capture_gray_frame(st: dict, crop_box: tuple[int, int, int, int] | None):
+    """Capture root frame as a half-resolution grayscale image, optionally cropped."""
+    Image, _, _, _ = _import_pil()
+    raw = capture_root_png_bytes(st)
+    with Image.open(io.BytesIO(raw)) as im:
+        if crop_box is not None:
+            cx, cy, cw, ch = crop_box
+            box = (max(0, cx), max(0, cy), min(im.width, cx + cw), min(im.height, cy + ch))
+            if box[2] - box[0] <= 0 or box[3] - box[1] <= 0:
+                die(f"crop region outside display bounds: {crop_box}")
+            im = im.crop(box)
+        cur = im.convert("L")
+        return cur.resize((max(1, cur.width // 2), max(1, cur.height // 2)), Image.Resampling.BILINEAR)
+
+
 def wait_screen_stable(
     st: dict,
     timeout: float = 5.0,
     interval: float = 0.25,
     threshold: float = 0.001,
+    crop: str | None = None,
 ) -> float:
     """Wait until two consecutive downscaled frames differ by at most `threshold` pixel ratio."""
-    Image, ImageChops, _, _ = _import_pil()
-    t0 = time.time()
+    if not math.isfinite(timeout) or timeout <= 0:
+        die(f"timeout must be a finite number > 0: {timeout}")
+    if not math.isfinite(interval) or interval <= 0:
+        die(f"interval must be a finite number > 0: {interval}")
+    _, ImageChops, _, _ = _import_pil()
+    crop_box = None
+    if crop is not None:
+        crop_box = parse_crop_box(crop)
+        cx, cy, _, _ = crop_box
+        if cx < 0 or cy < 0:
+            die(f"crop does not accept negative offsets: {crop}")
+    t0 = time.monotonic()
     deadline = t0 + timeout
     prev_img = None
     stable_hits = 0
 
-    while time.time() < deadline:
-        raw = capture_root_png_bytes(st)
-        with Image.open(io.BytesIO(raw)) as im:
-            cur = im.convert("L")
-            cur = cur.resize((max(1, cur.width // 2), max(1, cur.height // 2)), Image.Resampling.BILINEAR)
+    while time.monotonic() < deadline:
+        cur = _capture_gray_frame(st, crop_box)
         if prev_img is not None and prev_img.size == cur.size:
             diff = ImageChops.difference(prev_img, cur)
             hist = diff.histogram()
@@ -240,14 +265,53 @@ def wait_screen_stable(
             if ratio <= threshold:
                 stable_hits += 1
                 if stable_hits >= 2:
-                    return time.time() - t0
+                    return time.monotonic() - t0
             else:
                 stable_hits = 0
         prev_img = cur
-        rem = deadline - time.time()
+        rem = deadline - time.monotonic()
         if rem > 0:
             time.sleep(min(interval, rem))
-    die(f"timed out waiting for screen stability ({timeout}s)")
+    raise CuTimeoutError(f"timed out waiting for screen stability ({timeout}s)")
+
+
+def wait_pixel_change(
+    st: dict,
+    timeout: float = 10.0,
+    interval: float = 0.25,
+    threshold: float = 0.001,
+    crop: str | None = None,
+) -> float:
+    """Wait until the screen (or crop region) differs from the initial baseline frame."""
+    if not math.isfinite(timeout) or timeout <= 0:
+        die(f"timeout must be a finite number > 0: {timeout}")
+    if not math.isfinite(interval) or interval <= 0:
+        die(f"interval must be a finite number > 0: {interval}")
+    _, ImageChops, _, _ = _import_pil()
+    crop_box = None
+    if crop is not None:
+        crop_box = parse_crop_box(crop)
+        cx, cy, _, _ = crop_box
+        if cx < 0 or cy < 0:
+            die(f"crop does not accept negative offsets: {crop}")
+    t0 = time.monotonic()
+    deadline = t0 + timeout
+    base = _capture_gray_frame(st, crop_box)
+
+    while time.monotonic() < deadline:
+        rem = deadline - time.monotonic()
+        time.sleep(max(0.0, min(interval, rem)))
+        cur = _capture_gray_frame(st, crop_box)
+        if cur.size != base.size:
+            return time.monotonic() - t0
+        diff = ImageChops.difference(base, cur)
+        hist = diff.histogram()
+        total = cur.width * cur.height
+        changed = sum(hist[7:])
+        ratio = changed / total if total else 0.0
+        if ratio > threshold:
+            return time.monotonic() - t0
+    raise CuTimeoutError(f"timed out waiting for pixel change ({timeout}s)")
 
 
 def _parse_nonneg_int(val: str, name: str) -> int:
@@ -267,6 +331,8 @@ def _handle_diff_shot(
     grid_step: int | None,
     pad: int,
     is_auto: bool,
+    diff_against: Path | None = None,
+    no_baseline: bool = False,
 ):
     Image, _, _, _ = _import_pil()
     last_fp = paths().last_shot_file
@@ -276,7 +342,17 @@ def _handle_diff_shot(
     sw, sh = curr_img.size
 
     prev_img = None
-    if last_fp.exists():
+    if diff_against is not None:
+        if not diff_against.is_file():
+            die(f"diff baseline image not found: {diff_against}")
+        try:
+            with Image.open(diff_against) as raw_prev:
+                prev_img = raw_prev.convert("RGB")
+        except Exception as e:
+            die(f"failed to read diff baseline image {diff_against}: {e}")
+        if prev_img.size != curr_img.size:
+            die(f"diff baseline size {prev_img.size[0]}x{prev_img.size[1]} does not match display {sw}x{sh}")
+    elif last_fp.exists():
         try:
             with Image.open(last_fp) as raw_prev:
                 cand = raw_prev.convert("RGB")
@@ -285,8 +361,11 @@ def _handle_diff_shot(
         except Exception:
             prev_img = None
 
+    # Keep the rolling baseline disabled when comparing against an explicit file or --no-baseline
+    persist_baseline = diff_against is None and not no_baseline
     if prev_img is None:
-        atomic_write_bytes(last_fp, curr_bytes)
+        if persist_baseline:
+            atomic_write_bytes(last_fp, curr_bytes)
         cropped = curr_img
         ox, oy, cw, ch = 0, 0, sw, sh
         tag = "diff=baseline"
@@ -296,7 +375,8 @@ def _handle_diff_shot(
             print(f"[unchanged] display={sw}x{sh}")
             return
         # Advance baseline only when change exceeds noise threshold to avoid cumulative drift
-        atomic_write_bytes(last_fp, curr_bytes)
+        if persist_baseline:
+            atomic_write_bytes(last_fp, curr_bytes)
         x1, y1, x2, y2 = box
         ox, oy, cw, ch = x1, y1, x2 - x1, y2 - y1
         cropped = curr_img.crop(box)
@@ -329,6 +409,8 @@ def cmd_shot(args: list[str]):
     grid_step: int | None = None
     use_diff = False
     diff_pad = 24
+    diff_against: Path | None = None
+    no_baseline = False
 
     i = 0
     while i < len(args):
@@ -350,6 +432,15 @@ def cmd_shot(args: list[str]):
             i += 2
         elif a == "--diff":
             use_diff = True
+            i += 1
+        elif a == "--diff-against":
+            if i + 1 >= len(args):
+                die("--diff-against requires a value")
+            diff_against = Path(args[i + 1])
+            use_diff = True
+            i += 2
+        elif a == "--no-baseline":
+            no_baseline = True
             i += 1
         elif a == "--pad":
             if i + 1 >= len(args):
@@ -382,7 +473,16 @@ def cmd_shot(args: list[str]):
     out.parent.mkdir(parents=True, exist_ok=True)
 
     if use_diff:
-        _handle_diff_shot(st, out, scale, grid_step, diff_pad, is_auto)
+        _handle_diff_shot(
+            st,
+            out,
+            scale,
+            grid_step,
+            diff_pad,
+            is_auto,
+            diff_against=diff_against,
+            no_baseline=no_baseline,
+        )
         return
 
     target_win = "root"
@@ -412,7 +512,8 @@ def cmd_shot(args: list[str]):
     if win_id is None and crop is None:
         # Capture raw root once so subsequent --diff shares the exact baseline frame
         raw_bytes = capture_root_png_bytes(st)
-        atomic_write_bytes(p.last_shot_file, raw_bytes)
+        if not no_baseline:
+            atomic_write_bytes(p.last_shot_file, raw_bytes)
         out.write_bytes(raw_bytes)
     else:
         cmd = ["import", "-display", st["display"], "-window", target_win]
