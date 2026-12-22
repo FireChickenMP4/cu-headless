@@ -1,6 +1,11 @@
 # Changelog
 
-## v0.2.2 (unreleased)
+## v0.2.3 (unreleased)
+
+- **`shot --diff-against` cropped references**: when `--crop SPEC` is used, a reference PNG already cropped to that same origin/region is accepted and diff coordinates still map back to global display coordinates; size mismatches now include an actionable hint to use a full-display reference or a reference cropped to the same `--crop` region.
+- **Docs**: noted that Wine/Unity windows may re-center once shortly after first mapping, so wait ~1s before running `movewin --fit` after the window appears.
+
+## v0.2.2 (2026-12-22)
 
 - **Scroll rounding**: `scroll` non-integer steps now round half-up (`max(1, int(abs(v) + 0.5))`) instead of truncating; `Session.scroll` accepts `int | float`.
 - **Coordinate validation**: `click` / `move` / `drag` / `scroll --at` now fail fast (`die`) with the display bounds when a coordinate is outside `0..w-1` / `0..h-1`, matching `shot --crop` and `movewin` validation.

@@ -341,8 +341,17 @@ def _handle_diff_shot(
     with Image.open(io.BytesIO(curr_bytes)) as raw_curr:
         curr_img = raw_curr.convert("RGB")
     sw, sh = curr_img.size
+    cx1, cy1, cx2, cy2 = 0, 0, sw, sh
+    if crop_box is not None:
+        cx1, cy1 = crop_box[0], crop_box[1]
+        cx2 = min(sw, crop_box[0] + crop_box[2])
+        cy2 = min(sh, crop_box[1] + crop_box[3])
+        if cx2 <= cx1 or cy2 <= cy1:
+            die(f"crop region outside display bounds: {crop_box}")
+    region_w, region_h = cx2 - cx1, cy2 - cy1
 
     prev_img = None
+    prev_cropped = False
     if diff_against is not None:
         if not diff_against.is_file():
             die(f"diff baseline image not found: {diff_against}")
@@ -352,7 +361,18 @@ def _handle_diff_shot(
         except Exception as e:
             die(f"failed to read diff baseline image {diff_against}: {e}")
         if prev_img.size != curr_img.size:
-            die(f"diff baseline size {prev_img.size[0]}x{prev_img.size[1]} does not match display {sw}x{sh}")
+            if crop_box is not None and prev_img.size == (region_w, region_h):
+                prev_cropped = True
+            else:
+                if crop_box is not None:
+                    die(
+                        f"diff baseline size {prev_img.size[0]}x{prev_img.size[1]} does not match display {sw}x{sh}; "
+                        f"use a full-display reference image or a reference cropped to the same --crop origin/region ({region_w}x{region_h})"
+                    )
+                die(
+                    f"diff baseline size {prev_img.size[0]}x{prev_img.size[1]} does not match display {sw}x{sh}; "
+                    "use a full-display reference image (cropped references require the same --crop SPEC)"
+                )
     elif last_fp.exists():
         try:
             with Image.open(last_fp) as raw_prev:
@@ -361,14 +381,6 @@ def _handle_diff_shot(
                     prev_img = cand
         except Exception:
             prev_img = None
-
-    cx1, cy1, cx2, cy2 = 0, 0, sw, sh
-    if crop_box is not None:
-        cx1, cy1 = crop_box[0], crop_box[1]
-        cx2 = min(sw, crop_box[0] + crop_box[2])
-        cy2 = min(sh, crop_box[1] + crop_box[3])
-        if cx2 <= cx1 or cy2 <= cy1:
-            die(f"crop region outside display bounds: {crop_box}")
 
     # Keep the rolling baseline disabled when comparing against an explicit file or --no-baseline
     persist_baseline = diff_against is None and not no_baseline
@@ -384,7 +396,7 @@ def _handle_diff_shot(
         tag = "diff=baseline"
     else:
         if crop_box is not None:
-            prev_sub = prev_img.crop((cx1, cy1, cx2, cy2))
+            prev_sub = prev_img if prev_cropped else prev_img.crop((cx1, cy1, cx2, cy2))
             curr_sub = curr_img.crop((cx1, cy1, cx2, cy2))
             sub_box = compute_diff_box(prev_sub, curr_sub, pad=pad)
             if sub_box is None:

@@ -1096,6 +1096,67 @@ class TestVisionAndBatch(unittest.TestCase):
         self.assertEqual(Path(r_sp.stdout.strip()), repo_skill)
         self.assertTrue((Path(r_sp.stdout.strip()) / "SKILL.md").is_file())
 
+    def test_v023_diff_against_cropped_reference(self):
+        from PIL import Image, ImageDraw
+        from cu_pkg import vision
+
+        with tempfile.TemporaryDirectory() as td:
+            full = Image.new("RGB", (200, 200), (20, 20, 20))
+            ref_crop = Path(td) / "ref_crop.png"
+            full.crop((100, 100, 180, 180)).save(ref_crop, "PNG")
+            wrong_ref = Path(td) / "wrong.png"
+            Image.new("RGB", (50, 50), (0, 0, 0)).save(wrong_ref, "PNG")
+            out_png = Path(td) / "out.png"
+            st = {"display": ":99", "width": 200, "height": 200}
+
+            def shot_bytes(img, args):
+                buf = io.BytesIO()
+                img.save(buf, "PNG")
+                out_s = io.StringIO()
+                with mock.patch.dict(os.environ, {"CU_STATE_DIR": f"{td}/s", "CU_CACHE_DIR": f"{td}/c"}, clear=False), \
+                     mock.patch("cu_pkg.vision.require_state", return_value=st), \
+                     mock.patch("cu_pkg.vision.capture_root_png_bytes", return_value=buf.getvalue()):
+                    with contextlib.redirect_stdout(out_s):
+                        vision.cmd_shot(args)
+                return out_s.getvalue()
+
+            s_unch = shot_bytes(
+                full,
+                ["--diff-against", str(ref_crop), "--crop", "100,100,80,80", "-o", str(out_png)],
+            )
+            self.assertIn("[unchanged]", s_unch)
+            self.assertIn("crop=100,100,80,80", s_unch)
+            self.assertFalse(out_png.exists())
+
+            inside = full.copy()
+            ImageDraw.Draw(inside).rectangle([120, 140, 130, 150], fill=(240, 240, 240))
+            s_chg = shot_bytes(
+                inside,
+                ["--diff-against", str(ref_crop), "--crop", "100,100,80,80", "--pad", "5", "-o", str(out_png)],
+            )
+            self.assertIn("origin=115,135", s_chg)
+            self.assertTrue(out_png.is_file())
+            before_bytes = out_png.read_bytes()
+
+            outside = full.copy()
+            ImageDraw.Draw(outside).rectangle([10, 10, 30, 30], fill=(240, 240, 240))
+            s_out = shot_bytes(
+                outside,
+                ["--diff-against", str(ref_crop), "--crop", "100,100,80,80", "-o", str(out_png)],
+            )
+            self.assertIn("[unchanged]", s_out)
+            self.assertEqual(out_png.read_bytes(), before_bytes)
+            self.assertEqual(list(Path(td).rglob("last-shot.png")), [])
+
+            with self.assertRaises(CuError) as cm:
+                shot_bytes(full, ["--diff-against", str(wrong_ref), "--crop", "100,100,80,80"])
+            self.assertIn("does not match display 200x200", cm.exception.msg)
+            self.assertIn("--crop origin/region (80x80)", cm.exception.msg)
+            with self.assertRaises(CuError) as cm2:
+                shot_bytes(full, ["--diff-against", str(wrong_ref)])
+            self.assertIn("full-display reference", cm2.exception.msg)
+            self.assertIn("same --crop SPEC", cm2.exception.msg)
+
     def test_cli_version(self):
         import re
 
