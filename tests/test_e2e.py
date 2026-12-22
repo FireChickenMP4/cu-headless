@@ -449,16 +449,22 @@ class TestPrimarySession(E2EBase):
         r_ax_unch = run_cu(["ax", "--app", "mousepad", "--interactive", "--diff"], self.env).stdout.strip()
         assert r_ax_unch == "[unchanged] ax", r_ax_unch
 
-        # Record baseline, save an archival shot with --no-baseline, then open File menu -> --diff and --diff-against
+        # Record baseline, save an archival shot with --no-baseline, then open File menu -> --diff and --diff-against.
+        # Diff-against uses a static menubar strip as ROI: mousepad's text caret blinks and would
+        # otherwise produce a ~49x66 padded dirty box on an otherwise idle frame.
+        bar_w = max(1, min(250, mw["width"], 1280 - mw["x"]))
+        bar_h = max(1, min(20, mw["height"], 800 - mw["y"]))
+        stable_crop_a = f"{mw['x']},{mw['y']},{bar_w},{bar_h}"
+        stable_crop_b = f"{mw['x'] + 1},{mw['y']},{max(1, bar_w - 2)},{bar_h}"
         base_png = self.tmp / "base_before_menu.png"
         run_cu(["shot", "-o", str(base_png)], self.env)
         arch_png = self.tmp / "archival_no_base.png"
         run_cu(["shot", "-o", str(arch_png), "--no-baseline"], self.env)
         assert arch_png.is_file()
-        r_same_against = run_cu(["shot", "--diff-against", str(base_png)], self.env)
-        assert "[unchanged]" in r_same_against.stdout, r_same_against.stdout
-        r_same_crop = run_cu(["shot", "--diff-against", str(base_png), "--crop", "0,0,400,300"], self.env)
-        assert "[unchanged]" in r_same_crop.stdout and "crop=0,0,400,300" in r_same_crop.stdout, r_same_crop.stdout
+        r_same_against = run_cu(["shot", "--diff-against", str(base_png), "--crop", stable_crop_a], self.env)
+        assert "[unchanged]" in r_same_against.stdout and f"crop={stable_crop_a}" in r_same_against.stdout, r_same_against.stdout
+        r_same_crop = run_cu(["shot", "--diff-against", str(base_png), "--crop", stable_crop_b], self.env)
+        assert "[unchanged]" in r_same_crop.stdout and f"crop={stable_crop_b}" in r_same_crop.stdout, r_same_crop.stdout
         r_click = run_cu(["click", "--ref", str(file_ref)], self.env)
         assert "at " in r_click.stdout, r_click.stdout
         r_diff = ""
