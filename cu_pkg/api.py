@@ -153,6 +153,7 @@ class Session:
         cwd: str | None = None,
         shell: bool = False,
         env: dict[str, str] | None = None,
+        audio: str | None = None,
     ) -> dict:
         cmd_args = [cmd] if isinstance(cmd, str) else [str(x) for x in cmd]
         with self._scoped():
@@ -163,6 +164,7 @@ class Session:
                 cwd=cwd,
                 use_shell=shell,
                 extra_env=env,
+                audio=audio,
             )
 
     def ls(self) -> list[dict]:

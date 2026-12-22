@@ -26,7 +26,7 @@ Lifecycle & diagnostics:
   doctor [--json]
 
 Apps & windows:
-  launch [--wait] [--timeout S] [--cwd DIR] [--env KEY=VAL] [--env-file PATH] [--inherit-env PAT] [--shell] [--] <cmd...>
+  launch [--wait] [--timeout S] [--cwd DIR] [--env KEY=VAL] [--env-file PATH] [--inherit-env PAT] [--audio host|null] [--shell] [--] <cmd...>
   wait [--window REGEX | --ax REGEX [--app REGEX] [--interactive] | --pid PID | --stable [--crop SPEC] | --pixel-change [--crop SPEC]] [--timeout S] [--json]
   ls [--json]
   focus <window-id> | --ref <N> | --text <STR> [--nth N]
@@ -39,7 +39,7 @@ Accessibility tree (preferred):
 
 Vision & clipboard:
   shot [-o PATH] [--no-baseline] [--window ID] [--crop WxH+X+Y|x,y,w,h] [--scale S] [--grid [STEP]]
-  shot --diff [--diff-against PATH] [--no-baseline] [--pad 24] [--scale S] [--grid [STEP]] [-o PATH]
+  shot --diff [--diff-against PATH] [--crop SPEC] [--no-baseline] [--pad 24] [--scale S] [--grid [STEP]] [-o PATH]
   ocr <png> [--lang chi_sim+eng]
   clip [get | set <text...> | set -]
 

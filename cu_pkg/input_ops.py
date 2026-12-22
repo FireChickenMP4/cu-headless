@@ -34,6 +34,7 @@ from .core import (
     run,
     tail_lines,
     truncate_log_if_large,
+    warn,
     wid_hex,
 )
 
@@ -57,6 +58,22 @@ def cmd_ls(args: list[str]):
         print(format_window_row(w))
 
 
+def _resolve_audio_env(mode: str) -> dict[str, str]:
+    """Map an --audio mode to env overrides for the isolated session."""
+    if mode == "null":
+        return {"SDL_AUDIODRIVER": "dummy", "PULSE_SERVER": "none"}
+    if mode == "host":
+        server = os.environ.get("PULSE_SERVER")
+        if not server:
+            sock = Path(f"/run/user/{os.getuid()}/pulse/native")
+            if sock.exists():
+                server = f"unix:{sock}"
+            else:
+                die("host PulseAudio/PipeWire socket not found; pass --env PULSE_SERVER=... explicitly")
+        return {"PULSE_SERVER": server}
+    die(f"invalid --audio mode: {mode!r} (use host|null)")
+
+
 def launch_app(
     cmd_args: list[str],
     *,
@@ -65,6 +82,7 @@ def launch_app(
     cwd: str | None = None,
     use_shell: bool = False,
     extra_env: dict[str, str] | None = None,
+    audio: str | None = None,
 ) -> dict:
     """Launch a detached command in the isolated session and optionally wait for its window."""
     if not cmd_args:
@@ -77,6 +95,11 @@ def launch_app(
         for k in extra_env:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
                 die(f"invalid env var name: {k!r}")
+    # --audio sits below explicit extra_env so callers can override the server
+    effective_env: dict[str, str] = _resolve_audio_env(audio) if audio is not None else {}
+    if extra_env:
+        effective_env.update(extra_env)
+    extra_env = effective_env or None
     st = require_state()
     before_ids = set()
     if wait_win:
@@ -144,6 +167,7 @@ def cmd_launch(args: list[str]):
     extra_env: dict[str, str] = {}
     inherit_patterns: list[str] = []
     env_files: list[Path] = []
+    audio_mode: str | None = None
     i = 0
     while i < len(args):
         a = args[i]
@@ -185,23 +209,33 @@ def cmd_launch(args: list[str]):
                 die("--inherit-env requires a value")
             inherit_patterns.append(args[i + 1])
             i += 2
+        elif a == "--audio":
+            if i + 1 >= len(args):
+                die("--audio requires a value")
+            audio_mode = args[i + 1]
+            i += 2
+        elif a.startswith("--audio="):
+            audio_mode = a.split("=", 1)[1]
+            i += 1
         else:
             break
     cmd_args = args[i:]
     if not cmd_args:
         die(
             "usage: cu launch [--wait] [--timeout S] [--cwd DIR] [--env KEY=VAL] "
-            "[--env-file PATH] [--inherit-env PAT] [--shell] [--] <command...>"
+            "[--env-file PATH] [--inherit-env PAT] [--audio host|null] [--shell] [--] <command...>"
         )
     if not Path(cwd).is_dir():
         die(f"working directory does not exist or is not a directory: {cwd}")
 
-    # Merge env sources from lowest to highest precedence: inherited < env files < --env
+    # Merge env sources from lowest to highest precedence: inherited < env files < --audio < --env
     merged_env: dict[str, str] = {}
     if inherit_patterns:
         merged_env.update(select_inherited_env(inherit_patterns))
     for fp in env_files:
         merged_env.update(parse_env_file(fp))
+    if audio_mode is not None:
+        merged_env.update(_resolve_audio_env(audio_mode))
     merged_env.update(extra_env)
 
     res = launch_app(
@@ -772,7 +806,25 @@ def cmd_movewin(args: list[str]):
         r = run(["wmctrl", "-i", "-r", hex_id, "-e", f"0,0,0,{w},{h}"], env=env)
         if r.returncode != 0:
             die(f"wmctrl failed: {r.stderr.strip()}")
-        print(f"fitted {wid} -> 0,0 {w}x{h}")
+        # Some apps ignore programmatic resize; report the geometry the WM actually kept
+        time.sleep(0.1)
+        target_dec = int(hex_id, 16)
+        try:
+            rows, _ = list_windows(st)
+        except CuError:
+            rows = []
+        rw = next((row for row in rows if row["id"] == target_dec), None)
+        if rw is None:
+            print(f"fitted {wid} -> 0,0 {w}x{h}")
+            return
+        if rw.get("clipped") or rw["width"] > w or rw["height"] > h:
+            warn(
+                f"window {wid} kept size {rw['width']}x{rw['height']} "
+                "(still clipped; app may ignore X11 resize)"
+            )
+            print(f"fitted {wid} -> {rw['x']},{rw['y']} {rw['width']}x{rw['height']} [still clipped]")
+        else:
+            print(f"fitted {wid} -> {rw['x']},{rw['y']} {rw['width']}x{rw['height']}")
         return
     if len(args) != 5:
         die("usage: cu movewin <window-id> (<x> <y> <w> <h> | --fit)")

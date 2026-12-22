@@ -319,6 +319,8 @@ def main():
             assert arch_png.is_file()
             r_same_against = run_cu(["shot", "--diff-against", str(base_png)], env)
             assert "[unchanged]" in r_same_against.stdout, r_same_against.stdout
+            r_same_crop = run_cu(["shot", "--diff-against", str(base_png), "--crop", "0,0,400,300"], env)
+            assert "[unchanged]" in r_same_crop.stdout and "crop=0,0,400,300" in r_same_crop.stdout, r_same_crop.stdout
             r_click = run_cu(["click", "--ref", str(file_ref)], env)
             assert "at " in r_click.stdout, r_click.stdout
             r_diff = ""
@@ -576,7 +578,7 @@ def main():
         for bad in (
             ["shot", "--scale", "nan"],
             ["shot", "--crop", "-5,0,50,50"],
-            ["shot", "--diff", "--crop", "0,0,100,100"],
+            ["shot", "--diff", "--window", "0x1"],
             ["movewin", "1", "0", "0", "bad", "100"],
             ["click", "--button", "nope"],
             ["launch", "--timeout"],

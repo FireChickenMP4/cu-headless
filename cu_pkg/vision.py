@@ -333,6 +333,7 @@ def _handle_diff_shot(
     is_auto: bool,
     diff_against: Path | None = None,
     no_baseline: bool = False,
+    crop_box: tuple[int, int, int, int] | None = None,
 ):
     Image, _, _, _ = _import_pil()
     last_fp = paths().last_shot_file
@@ -361,25 +362,49 @@ def _handle_diff_shot(
         except Exception:
             prev_img = None
 
+    cx1, cy1, cx2, cy2 = 0, 0, sw, sh
+    if crop_box is not None:
+        cx1, cy1 = crop_box[0], crop_box[1]
+        cx2 = min(sw, crop_box[0] + crop_box[2])
+        cy2 = min(sh, crop_box[1] + crop_box[3])
+        if cx2 <= cx1 or cy2 <= cy1:
+            die(f"crop region outside display bounds: {crop_box}")
+
     # Keep the rolling baseline disabled when comparing against an explicit file or --no-baseline
     persist_baseline = diff_against is None and not no_baseline
     if prev_img is None:
         if persist_baseline:
             atomic_write_bytes(last_fp, curr_bytes)
-        cropped = curr_img
-        ox, oy, cw, ch = 0, 0, sw, sh
+        if crop_box is not None:
+            ox, oy, cw, ch = cx1, cy1, cx2 - cx1, cy2 - cy1
+            cropped = curr_img.crop((cx1, cy1, cx2, cy2))
+        else:
+            ox, oy, cw, ch = 0, 0, sw, sh
+            cropped = curr_img
         tag = "diff=baseline"
     else:
-        box = compute_diff_box(prev_img, curr_img, pad=pad)
-        if box is None:
-            print(f"[unchanged] display={sw}x{sh}")
-            return
+        if crop_box is not None:
+            prev_sub = prev_img.crop((cx1, cy1, cx2, cy2))
+            curr_sub = curr_img.crop((cx1, cy1, cx2, cy2))
+            sub_box = compute_diff_box(prev_sub, curr_sub, pad=pad)
+            if sub_box is None:
+                print(f"[unchanged] display={sw}x{sh} crop={cx1},{cy1},{cx2 - cx1},{cy2 - cy1}")
+                return
+            # Map the sub-region box back to global display coordinates
+            ox, oy = cx1 + sub_box[0], cy1 + sub_box[1]
+            cw, ch = sub_box[2] - sub_box[0], sub_box[3] - sub_box[1]
+            cropped = curr_img.crop((ox, oy, ox + cw, oy + ch))
+        else:
+            box = compute_diff_box(prev_img, curr_img, pad=pad)
+            if box is None:
+                print(f"[unchanged] display={sw}x{sh}")
+                return
+            x1, y1, x2, y2 = box
+            ox, oy, cw, ch = x1, y1, x2 - x1, y2 - y1
+            cropped = curr_img.crop(box)
         # Advance baseline only when change exceeds noise threshold to avoid cumulative drift
         if persist_baseline:
             atomic_write_bytes(last_fp, curr_bytes)
-        x1, y1, x2, y2 = box
-        ox, oy, cw, ch = x1, y1, x2 - x1, y2 - y1
-        cropped = curr_img.crop(box)
         tag = f"diff={ox},{oy},{cw},{ch}"
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -462,8 +487,14 @@ def cmd_shot(args: list[str]):
         else:
             die(f"unknown option {a}")
 
-    if use_diff and (win_id is not None or crop is not None):
-        die("--diff cannot be combined with --window or --crop")
+    if use_diff and win_id is not None:
+        die("--diff/--diff-against cannot be combined with --window")
+
+    diff_crop_box = None
+    if use_diff and crop is not None:
+        diff_crop_box = parse_crop_box(crop)
+        if diff_crop_box[0] < 0 or diff_crop_box[1] < 0:
+            die(f"shot --crop does not accept negative offsets: {crop}")
 
     p = paths()
     p.shots_dir.mkdir(parents=True, exist_ok=True)
@@ -482,6 +513,7 @@ def cmd_shot(args: list[str]):
             is_auto,
             diff_against=diff_against,
             no_baseline=no_baseline,
+            crop_box=diff_crop_box,
         )
         return
 

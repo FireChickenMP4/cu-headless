@@ -901,12 +901,76 @@ class TestVisionAndBatch(unittest.TestCase):
                 input_ops.cmd_wait(["--crop", "0,0,10,10", "--window", "foo"])
             with self.assertRaises(CuError):
                 input_ops.cmd_wait(["--stable", "--pixel-change"])
-            with mock.patch("cu_pkg.input_ops.run", return_value=mock.Mock(returncode=0, stderr="")) as m_run:
+            with mock.patch("cu_pkg.input_ops.run", return_value=mock.Mock(returncode=0, stderr="")) as m_run, \
+                 mock.patch("cu_pkg.input_ops.time.sleep"), \
+                 mock.patch(
+                     "cu_pkg.input_ops.list_windows",
+                     return_value=([{"id": 16, "x": 0, "y": 0, "width": 1280, "height": 720, "clipped": False}], 16),
+                 ):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     input_ops.cmd_movewin(["0x10", "--fit"])
                 self.assertIn("fitted 0x10 -> 0,0 1280x720", out.getvalue())
+                self.assertNotIn("still clipped", out.getvalue())
                 self.assertTrue(any("-e" in call.args[0] and "0,0,0,1280,720" in call.args[0] for call in m_run.call_args_list))
+
+            with mock.patch("cu_pkg.input_ops.run", return_value=mock.Mock(returncode=0, stderr="")), \
+                 mock.patch("cu_pkg.input_ops.time.sleep"), \
+                 mock.patch(
+                     "cu_pkg.input_ops.list_windows",
+                     return_value=([{"id": 16, "x": 0, "y": 0, "width": 1280, "height": 1024, "clipped": True}], 16),
+                 ):
+                out_c, err_c = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out_c), contextlib.redirect_stderr(err_c):
+                    input_ops.cmd_movewin(["0x10", "--fit"])
+                self.assertIn("[still clipped]", out_c.getvalue())
+                self.assertIn("kept size 1280x1024", err_c.getvalue())
+
+    def test_v021_diff_against_crop_and_audio_env(self):
+        from PIL import Image, ImageDraw
+        from cu_pkg import vision
+
+        with tempfile.TemporaryDirectory() as td:
+            ref_png = Path(td) / "ref.png"
+            out_png = Path(td) / "out.png"
+            base = Image.new("RGB", (200, 200), (20, 20, 20))
+            base.save(ref_png, "PNG")
+
+            # Change only outside crop (10..30, 10..30) -> crop (100,100,80,80) must be [unchanged]
+            outside_changed = base.copy()
+            ImageDraw.Draw(outside_changed).rectangle([10, 10, 30, 30], fill=(240, 240, 240))
+            buf_out = io.BytesIO()
+            outside_changed.save(buf_out, "PNG")
+
+            st = {"display": ":99", "width": 200, "height": 200}
+            with mock.patch.dict(os.environ, {"CU_STATE_DIR": f"{td}/s", "CU_CACHE_DIR": f"{td}/c"}, clear=False), \
+                 mock.patch("cu_pkg.vision.require_state", return_value=st), \
+                 mock.patch("cu_pkg.vision.capture_root_png_bytes", return_value=buf_out.getvalue()):
+                s_unch = io.StringIO()
+                with contextlib.redirect_stdout(s_unch):
+                    vision.cmd_shot(["--diff-against", str(ref_png), "--crop", "100,100,80,80", "-o", str(out_png)])
+                self.assertIn("[unchanged]", s_unch.getvalue())
+                self.assertIn("crop=100,100,80,80", s_unch.getvalue())
+
+            # Change inside crop at global (120..130, 140..150) -> global origin must be >= 100
+            inside_changed = base.copy()
+            ImageDraw.Draw(inside_changed).rectangle([120, 140, 130, 150], fill=(240, 240, 240))
+            buf_in = io.BytesIO()
+            inside_changed.save(buf_in, "PNG")
+            with mock.patch.dict(os.environ, {"CU_STATE_DIR": f"{td}/s", "CU_CACHE_DIR": f"{td}/c"}, clear=False), \
+                 mock.patch("cu_pkg.vision.require_state", return_value=st), \
+                 mock.patch("cu_pkg.vision.capture_root_png_bytes", return_value=buf_in.getvalue()):
+                s_chg = io.StringIO()
+                with contextlib.redirect_stdout(s_chg):
+                    vision.cmd_shot(["--diff-against", str(ref_png), "--crop", "100,100,80,80", "--pad", "5", "-o", str(out_png)])
+                self.assertIn("origin=115,135", s_chg.getvalue())
+                self.assertTrue(out_png.is_file())
+
+        self.assertEqual(input_ops._resolve_audio_env("null"), {"SDL_AUDIODRIVER": "dummy", "PULSE_SERVER": "none"})
+        with mock.patch.dict(os.environ, {"PULSE_SERVER": "unix:/run/user/1000/pulse/native"}, clear=True):
+            self.assertEqual(input_ops._resolve_audio_env("host"), {"PULSE_SERVER": "unix:/run/user/1000/pulse/native"})
+        with self.assertRaises(CuError):
+            input_ops._resolve_audio_env("bogus")
 
     def test_cli_version(self):
         import re

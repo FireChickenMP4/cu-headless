@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.1 (2026-12-22)
+
+- **Localized diff with `--crop`**: `shot --diff` and `shot --diff-against PATH` now support `--crop SPEC`, restricting pixel comparison to a static UI subregion (ignoring animated backgrounds) while mapping dirty-box coordinates and `--grid` labels back to global display coordinates.
+- **`movewin <id> --fit` post-verification**: re-queries actual X11 geometry after `wmctrl` and emits a warning + `[still clipped]` notice when an app (such as fixed-size Wine/Proton windows) ignores the resize request.
+- **`launch --audio host|null`**: opt-in audio routing for multi-instance Wine/Proton or audio-sensitive apps (`--audio host` forwards the host PulseAudio/PipeWire socket to avoid ALSA contention; `--audio null` sets `SDL_AUDIODRIVER=dummy` and `PULSE_SERVER=none`).
+- **Docs**: added a concise Proton/Unity `--env-file` + `--audio host` example to `skills/computer-use/SKILL.md`.
+
 ## v0.2.0 (2026-12-22)
 
 - **Decoupled screenshot diff baselines**: added `shot --no-baseline` (avoid overwriting `last-shot.png` when saving archival screenshots) and `shot --diff-against PATH` (compare the live display against an explicit reference PNG without mutating the rolling baseline).
