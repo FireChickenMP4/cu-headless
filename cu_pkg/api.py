@@ -153,9 +153,17 @@ class Session:
         cwd: str | None = None,
         shell: bool = False,
         env: dict[str, str] | None = None,
+        env_file: str | None = None,
+        inherit_env: list[str] | None = None,
         audio: str | None = None,
     ) -> dict:
         cmd_args = [cmd] if isinstance(cmd, str) else [str(x) for x in cmd]
+        merged_env = input_ops.merge_launch_env(
+            inherit_patterns=inherit_env,
+            env_files=[Path(env_file)] if env_file is not None else None,
+            audio_mode=audio,
+            extra_env=env,
+        )
         with self._scoped():
             return input_ops.launch_app(
                 cmd_args,
@@ -163,8 +171,7 @@ class Session:
                 timeout=timeout,
                 cwd=cwd,
                 use_shell=shell,
-                extra_env=env,
-                audio=audio,
+                extra_env=merged_env,
             )
 
     def ls(self) -> list[dict]:
@@ -329,7 +336,7 @@ class Session:
                 [str(x1), str(y1), str(x2), str(y2), "--button", button, "--steps", str(steps)],
             )
 
-    def scroll(self, dy: int, dx: int = 0, *, at: tuple[int, int] | None = None) -> str:
+    def scroll(self, dy: int | float, dx: int | float = 0, *, at: tuple[int, int] | None = None) -> str:
         args = [str(dy)]
         if dx:
             args.append(str(dx))

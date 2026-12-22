@@ -159,6 +159,26 @@ def launch_app(
     die(f"timed out waiting for new window ({timeout}s, {state_note}): {desc}" + (f"\n{tail}" if tail else ""))
 
 
+def merge_launch_env(
+    *,
+    inherit_patterns: list[str] | None = None,
+    env_files: list[Path] | None = None,
+    audio_mode: str | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> dict[str, str] | None:
+    """Merge launch env sources from lowest to highest: inherited < env files < audio < extra."""
+    merged_env: dict[str, str] = {}
+    if inherit_patterns:
+        merged_env.update(select_inherited_env(inherit_patterns))
+    for fp in env_files or []:
+        merged_env.update(parse_env_file(Path(fp)))
+    if audio_mode is not None:
+        merged_env.update(_resolve_audio_env(audio_mode))
+    if extra_env:
+        merged_env.update(extra_env)
+    return merged_env or None
+
+
 def cmd_launch(args: list[str]):
     wait_win = False
     timeout = 10.0
@@ -228,15 +248,12 @@ def cmd_launch(args: list[str]):
     if not Path(cwd).is_dir():
         die(f"working directory does not exist or is not a directory: {cwd}")
 
-    # Merge env sources from lowest to highest precedence: inherited < env files < --audio < --env
-    merged_env: dict[str, str] = {}
-    if inherit_patterns:
-        merged_env.update(select_inherited_env(inherit_patterns))
-    for fp in env_files:
-        merged_env.update(parse_env_file(fp))
-    if audio_mode is not None:
-        merged_env.update(_resolve_audio_env(audio_mode))
-    merged_env.update(extra_env)
+    merged_env = merge_launch_env(
+        inherit_patterns=inherit_patterns,
+        env_files=env_files,
+        audio_mode=audio_mode,
+        extra_env=extra_env,
+    )
 
     res = launch_app(
         cmd_args,
@@ -244,7 +261,7 @@ def cmd_launch(args: list[str]):
         timeout=timeout,
         cwd=cwd,
         use_shell=use_shell,
-        extra_env=merged_env or None,
+        extra_env=merged_env,
     )
     print(f"launched pid={res['pid']}: {res['cmd']}")
     hit = res["window"]
@@ -742,12 +759,12 @@ def cmd_scroll(args: list[str]):
 
     if dx:
         btn = 7 if dx > 0 else 6
-        r = run(["xdotool", "click", "--repeat", str(max(1, int(abs(dx)))), "--delay", "40", str(btn)], env=env)
+        r = run(["xdotool", "click", "--repeat", str(max(1, int(abs(dx) + 0.5))), "--delay", "40", str(btn)], env=env)
         if r.returncode != 0:
             die(f"xdotool failed: {r.stderr.strip()}")
     if dy:
         btn = 5 if dy > 0 else 4
-        r = run(["xdotool", "click", "--repeat", str(max(1, int(abs(dy)))), "--delay", "40", str(btn)], env=env)
+        r = run(["xdotool", "click", "--repeat", str(max(1, int(abs(dy) + 0.5))), "--delay", "40", str(btn)], env=env)
         if r.returncode != 0:
             die(f"xdotool failed: {r.stderr.strip()}")
     print(f"scrolled dy={dy} dx={dx}" + (f" at {at_spec}" if at_spec else ""))

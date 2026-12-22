@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cu-headless"
-version = "0.2.1"
+version = "0.2.2"
 description = "Isolated headless X11 + AT-SPI computer-use CLI with frame diffing, global coordinate grids, and action batching."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -17,6 +17,9 @@ cu = "cu_pkg.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["cu_pkg*"]
+
+[tool.setuptools.data-files]
+"share/cu-headless/skills/computer-use" = ["skills/computer-use/SKILL.md"]
 
 [tool.ruff]
 target-version = "py310"

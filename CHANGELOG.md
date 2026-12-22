@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.2 (unreleased)
+
+- **Scroll rounding**: `scroll` non-integer steps now round half-up (`max(1, int(abs(v) + 0.5))`) instead of truncating; `Session.scroll` accepts `int | float`.
+- **Coordinate validation**: `click` / `move` / `drag` / `scroll --at` now fail fast (`die`) with the display bounds when a coordinate is outside `0..w-1` / `0..h-1`, matching `shot --crop` and `movewin` validation.
+- **Unchanged diff semantics**: `shot --diff` / `--diff-against` on an unchanged frame prints `(no output written)`, leaves any existing `-o` file untouched, and does not create missing output parent directories.
+- **`Session.launch` env parity**: added `env_file` and `inherit_env` arguments matching `launch --env-file` / `--inherit-env` precedence.
+- **Bundled skill & `skill-path`**: the wheel installs `share/cu-headless/skills/computer-use/SKILL.md` (the sdist includes `skills/computer-use/SKILL.md`); `cu-headless skill-path` prints the installed skill directory for agent skill symlinks. Added a tag-triggered GitHub Actions workflow that builds and uploads wheel/sdist artifacts.
+- **Docs**: documented the single-process AT-SPI binding constraint (the default `gi.repository.Atspi` bus binds to the first session used in a process; use independent processes for concurrent multi-session accessibility work).
+- **E2E test structure**: `tests/test_e2e.py` is now a `unittest` suite (keeps direct script entry and supports `-k` / class / method filters), with a `CI` Chromium hard assertion and a session `stop` xclip-cleanup regression check.
+
 ## v0.2.1 (2026-12-22)
 
 - **Localized diff with `--crop`**: `shot --diff` and `shot --diff-against PATH` now support `--crop SPEC`, restricting pixel comparison to a static UI subregion (ignoring animated backgrounds) while mapping dirty-box coordinates and `--grid` labels back to global display coordinates.

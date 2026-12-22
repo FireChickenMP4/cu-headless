@@ -12,12 +12,13 @@ Isolated headless X11 + AT-SPI desktop session for AI agents — zero focus stea
 
 - **Tmux-style concurrent sessions**: bare `cu-headless start` creates a fresh random hash session (`s-<6hex>`) with its own state, cache, logs, D-Bus socket, `xauth` cookie, `0700` `XDG_RUNTIME_DIR`, ref cache, and diff baseline. Commands auto-attach when one session is active and fail loudly when two or more exist (`-s <id>` or `CU_SESSION=<id>` required).
 - **Private X11 auth (fail-closed)**: launches `Xvfb` with a per-session `0600` `xauth` cookie instead of `-ac`. If `xauth` is missing or fails, startup aborts unless `--allow-no-auth` is passed explicitly.
-- **Env allowlist hygiene**: `iso_env()` passes only safe base variables (`PATH`, `HOME`, `USER`, `LANG`/`LC_*`, `XDG_*`, font/theme vars) plus the private display/D-Bus/AT-SPI/`0700` `XDG_RUNTIME_DIR` vars — host API keys, tokens, and agent sockets are not inherited by default. Forward explicit variables via `launch --env KEY=VAL`, `--env-file PATH`, or `--inherit-env PATTERN` (e.g. `STEAM_COMPAT_*`).
+- **Env allowlist hygiene**: `iso_env()` passes only safe base variables (`PATH`, `HOME`, `USER`, `LANG`/`LC_*`, `XDG_*`, font/theme vars) plus the private display/D-Bus/AT-SPI/`0700` `XDG_RUNTIME_DIR` vars — host API keys, tokens, and agent sockets are not inherited by default. Forward explicit variables via `launch --env KEY=VAL`, `--env-file PATH`, or `--inherit-env PATTERN` (e.g. `STEAM_COMPAT_*`), or the equivalent `Session.launch(..., env_file=..., inherit_env=[...])` API arguments.
 - **AT-SPI semantic tree, `wait --ax`, and `ax --diff`**: flips `org.a11y.Status.IsEnabled=true` on the private bus for GTK4/GTK3, reconstructs GTK4 global screen coordinates via `CoordType.WINDOW` + X11 window origin, sets `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` for Qt5/6, filters container noise on Chromium/Electron, supports `--text ... --nth N`, polls semantic conditions with `wait --ax`, and emits compact deltas with `ax --diff`.
 - **Python Code Mode**: `cu-headless run [SCRIPT|-]` and `from cu_pkg import Session` let capable agents execute branching/looping multi-step GUI workflows in a single turn and single process.
-- **Pixel-diff cropping, visual waits & global coordinate grid**: `cu-headless shot --diff` returns `[unchanged]` when nothing moved or crops only the changed bounding box; `--no-baseline` and `--diff-against PATH` decouple archival shots from the rolling diff baseline; `wait --pixel-change` and `wait --stable --crop` support non-AT-SPI canvas/game UIs; `--grid` draws collision-avoided display-coordinate labels, and `--scale` uses Pillow Lanczos uniformly across every mode.
+- **Bundled Agent Skill & `skill-path`**: the wheel installs `share/cu-headless/skills/computer-use/SKILL.md` (the sdist includes `skills/computer-use/SKILL.md`); `cu-headless skill-path` prints the installed skill directory so `~/.agents/skills/computer-use` can symlink to the version matching the installed CLI.
+- **Pixel-diff cropping, visual waits & global coordinate grid**: `cu-headless shot --diff` returns `[unchanged]` when nothing moved (with `(no output written)` and without touching `-o`) or crops only the changed bounding box; `--no-baseline` and `--diff-against PATH` decouple archival shots from the rolling diff baseline; `wait --pixel-change` and `wait --stable --crop` support non-AT-SPI canvas/game UIs; `--grid` draws collision-avoided display-coordinate labels, and `--scale` uses Pillow Lanczos uniformly across every mode.
 - **Structured X11 window enumeration**: queries `xprop` (`_NET_CLIENT_LIST`, `_NET_WM_PID`, `WM_CLASS`, `_NET_WM_NAME`) and `xdotool getwindowgeometry --shell` directly, annotating `clipped`/`visible_rect` when a window exceeds the Xvfb geometry (`movewin <id> --fit` fits it cleanly).
-- **Action batching & reliable CJK input**: `cu-headless batch` executes line DSL or JSON arrays in one command with a strict allowlist; non-ASCII, multiline, and long text automatically paste via the isolated clipboard (avoiding `xclip -loops 1` drops).
+- **Action batching & reliable CJK input**: `cu-headless batch` executes line DSL or JSON arrays in one command with a strict allowlist; non-ASCII, multiline, and long text automatically paste via the isolated clipboard (avoiding `xclip -loops 1` drops). Coordinate inputs outside the session display fail fast with the valid bounds, and non-integer scroll steps round half-up (minimum 1 click).
 
 ## Dependencies
 
@@ -41,6 +42,14 @@ pipx install --system-site-packages --python /usr/bin/python3 git+https://github
 
 This installs **`cu-headless`** as the primary command plus **`cu`** as a short alias (use `cu-headless` if your environment already ships traditional Unix `uucp` `cu`).
 
+Prebuilt wheels and sdists are built by the `Release Artifacts` GitHub Actions workflow on version tags (download the workflow artifacts or run `python3 -m build` locally, then attach them to a GitHub Release); install a wheel into a `--system-site-packages` environment with `pipx install --system-site-packages --python /usr/bin/python3 <wheel-url-or-path>` or `uv pip install`.
+
+Link the bundled Agent Skill to the installed CLI version:
+
+```bash
+ln -sfn "$(cu-headless skill-path)" ~/.agents/skills/computer-use
+```
+
 ### Option B: Clone and symlink (zero install)
 
 ```bash
@@ -48,8 +57,8 @@ git clone https://github.com/FireChickenMP4/cu-headless.git ~/Projects/cu-headle
 ln -sfn ~/Projects/cu-headless/cu-headless ~/.local/bin/cu-headless
 # Optional short alias (skip if you use Unix uucp `cu`)
 ln -sfn ~/Projects/cu-headless/cu-headless ~/.local/bin/cu
-# Optional: link the Agent Skill
-ln -sfn ~/Projects/cu-headless/skills/computer-use ~/.agents/skills/computer-use
+# Optional: link the Agent Skill (repo or installed bundle)
+ln -sfn "$(cu-headless skill-path)" ~/.agents/skills/computer-use
 ```
 
 Verify installation:
@@ -84,7 +93,7 @@ Single-machine reference sample measured on Arch Linux with `python3 scripts/ben
 | `cu-headless start --size 1280x800 (1x)` | 454 ms | 454 ms | `[ok] session=bench display=:100 1280x800 a11y=on auth=xauth` |
 | `cu-headless ax --app mousepad --interactive` | 80 ms | 77-82 ms | 433 bytes / 10 lines |
 | `cu-headless shot (full 1280x800)` | 86 ms | 82-88 ms | 1,024,000 px |
-| `cu-headless shot --diff (no visual change)` | 116 ms | 116-119 ms | `[unchanged] display=1280x800 (0 images sent)` |
+| `cu-headless shot --diff (no visual change)` | 116 ms | 116-119 ms | `[unchanged] display=1280x800 (no output written) (0 images sent)` |
 | `cu-headless click --ref <File>` | 179 ms | 176-181 ms | menu opened |
 | `cu-headless shot --diff --grid 100 (menu open)` | 128 ms | 128-132 ms | `426x465` px (**80.7% fewer pixels**) |
 
@@ -108,6 +117,7 @@ Run `python3 scripts/bench.py --runs 3` (or `--json`) on your own machine to rep
   - **No GPU acceleration**: Xvfb uses software rendering, so 3D apps, games, and video playback are slow or unsupported.
   - **Wayland-only apps**: apps without an X11 backend cannot run inside Xvfb.
   - **Host observation scope**: optional `hostls` / `hostshot` commands currently target `niri` + `grim`.
+  - **In-process AT-SPI concurrency**: `gi.repository.Atspi` binds to the first session's private bus used by a Python process, so `Session`/`run` accesses one session's accessibility tree per process; use independent CLI or Python processes for concurrent multi-session AT-SPI work.
 
 ## Tests
 

@@ -18,7 +18,7 @@ Prefer the least intrusive interface for the task. If `cu-headless` is not on `P
 2. **Prefer semantic targeting**: Once a window appears, run `cu-headless ax --interactive` (or `--window <regex>`) to obtain short `[ref=N]` handles, then act with `cu-headless click --ref N`, `cu-headless click --text "Save" --nth 1`, `cu-headless act N click`, or `cu-headless focus --ref N`.
    - GTK3 / Qt / Chromium expose real global screen coordinates directly.
    - GTK4 on X11 reconstructs global screen coordinates from `Atspi.CoordType.WINDOW` + X11 client window origin (supporting `click`, `move`, right-click, and `--double`), falling back to `[rel-coords]` + `Atspi.Action` if offsets cannot be resolved.
-3. **Visual fallback & token savings**: For canvas/custom-drawn widgets, use `cu-headless shot --grid` or `cu-headless shot --window <id> --grid`. Between steps, prefer `cu-headless ax --diff` (only added/removed accessible nodes) and `cu-headless shot --diff --grid` (unchanged frames return `[unchanged]`; changed frames crop only the dirty box with global display coords).
+3. **Visual fallback & token savings**: For canvas/custom-drawn widgets, use `cu-headless shot --grid` or `cu-headless shot --window <id> --grid`. Between steps, prefer `cu-headless ax --diff` (only added/removed accessible nodes) and `cu-headless shot --diff --grid` (unchanged frames return `[unchanged]` with `(no output written)` and touch no file; changed frames crop only the dirty box with global display coords).
 4. **Minimize LLM turns (Batching & Code Mode)**:
    - Use `cu-headless wait --ax <regex>` + `cu-headless batch` for short deterministic micro-steps (click -> wait for widget -> type -> wait stable -> diff).
    - Use `cu-headless run -` (Python Code Mode with pre-bound `s` / `Session`) for loops, branches, retries, or multi-step workflows in a single turn and single process.
@@ -33,6 +33,7 @@ cu-headless [-s NAME] status                # reports running or degraded (dead=
 cu-headless sessions [--json]               # lists active and half-dead sessions
 cu-headless [-s NAME] restart [...]         # preserves size/a11y/display unless overridden
 cu-headless [-s NAME] logs [app|xvfb|openbox|atspi] -n 40
+cu-headless skill-path                      # print installed skill directory (for agent skill symlink)
 cu-headless [-s NAME] stop [--all] [--purge]
 ```
 
@@ -56,7 +57,7 @@ cu-headless close <id>
 cu-headless shot --grid                     # overlay global display coordinates (default step 100)
 cu-headless shot -o step1.png --no-baseline --grid  # save archival shot without overwriting diff baseline
 cu-headless shot --window <id> --grid 50    # single window, labels remain global coords
-cu-headless shot --diff --pad 24 --grid     # dirty region only; returns [unchanged] if idle
+cu-headless shot --diff --pad 24 --grid     # dirty region only; returns [unchanged] (no output written) if idle
 cu-headless shot --diff-against step1.png --crop 800,0,480,720 --grid  # localized diff ignoring animated background
 cu-headless shot --crop 400,300,800,500 --scale 0.5 --grid
 cu-headless clip get                        # read isolated clipboard (prefer ctrl+a ctrl+c + clip get)
@@ -71,7 +72,7 @@ Inspect PNG paths returned by `cu-headless shot` with your image-reading tool. G
 cu-headless click 705 594                   # or --ref N / --text "Save" --nth 1; --button/--count/--double
 cu-headless move 705 594                    # or --ref N / --text STR [--nth N]
 cu-headless drag 300 300 600 300 --steps 10
-cu-headless scroll -5 --at 705,594          # dy<0 scrolls up, dy>0 scrolls down
+cu-headless scroll -5 --at 705,594          # dy<0 scrolls up, dy>0 scrolls down; non-integer steps round half-up (min 1)
 cu-headless type "hello 世界"               # non-ASCII, multiline, or long text auto-pastes via clipboard
 cu-headless type --paste-key ctrl+shift+v --enter "ls -la"
 cu-headless type -                          # read text from stdin
@@ -99,5 +100,7 @@ cu-headless hostshot --crop 0,0,1280,800 --scale 0.5
 - **Rendering & compatibility**: `Xvfb` uses software rendering (no GPU). Wayland-only apps cannot run inside `Xvfb`. Check `cu-headless logs app` and `cu-headless logs atspi` when troubleshooting.
 - **Chromium / Electron**: Launch with `--ozone-platform=x11 --disable-gpu --force-renderer-accessibility` to expose web/app AT-SPI trees.
 - **Global flags**: Always pass `-s` / `--session` **before** the subcommand (e.g. `cu-headless -s worker1 status`).
+- **Python Code Mode concurrency**: `gi.repository.Atspi` binds its default bus to the first session used inside a process; in-process `Session`/`run` works for one accessible session at a time. For concurrent multi-session AT-SPI work, use independent CLI or Python processes per session.
+- **Coordinates & diff outputs**: `click`, `move`, `drag`, and `scroll --at` reject coordinates outside the session display with the valid bounds. `shot --diff` / `--diff-against` on an unchanged frame does not write or delete the `-o` target and does not create its parent directory.
 - **Proton / Wine & canvas apps**: Forward bulk env vars via `launch --env-file proton.env --audio host` (e.g. `PROTON_USE_WINED3D=1`, `WINEDLLOVERRIDES=...`, and pass `-screen-width 1280 -screen-height 720 -screen-fullscreen 0` to Unity). Using `--audio host` (or `--env PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native`) prevents multi-instance Wine/FMOD ALSA deadlocks when private `XDG_RUNTIME_DIR` hides the host PulseAudio socket; use `--audio null` for silent headless runs. Unity/IMGUI/canvas apps have no AT-SPI tree — use `shot --grid`, `shot --diff-against <ref> --crop ...`, `wait --pixel-change`, `ls` (`[clipped]`), and `movewin <id> --fit`. Note that injected keys (`cu-headless key F8`) reach the app's own native shortcut handlers as well as any mods/overlays.
 - **Host safety**: Never inject input or change focus on the host Wayland session; `hostshot` may capture sensitive content, so prefer `--crop`.

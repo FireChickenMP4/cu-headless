@@ -951,6 +951,8 @@ class TestVisionAndBatch(unittest.TestCase):
                     vision.cmd_shot(["--diff-against", str(ref_png), "--crop", "100,100,80,80", "-o", str(out_png)])
                 self.assertIn("[unchanged]", s_unch.getvalue())
                 self.assertIn("crop=100,100,80,80", s_unch.getvalue())
+                self.assertIn("(no output written)", s_unch.getvalue())
+                self.assertFalse(out_png.exists())
 
             # Change inside crop at global (120..130, 140..150) -> global origin must be >= 100
             inside_changed = base.copy()
@@ -971,6 +973,128 @@ class TestVisionAndBatch(unittest.TestCase):
             self.assertEqual(input_ops._resolve_audio_env("host"), {"PULSE_SERVER": "unix:/run/user/1000/pulse/native"})
         with self.assertRaises(CuError):
             input_ops._resolve_audio_env("bogus")
+
+    def test_v022_fixes_skill_path_and_api_launch_env(self):
+        from cu_pkg import vision
+        from cu_pkg.core import installed_skill_dir, parse_xy
+
+        st = {"display": ":99", "width": 100, "height": 50}
+        self.assertEqual(parse_xy("0", "0", st), (0, 0))
+        self.assertEqual(parse_xy("99", "49", st), (99, 49))
+        self.assertEqual(parse_xy("99.9", "0.5", st), (99, 0))
+        for bad in (("-1", "0"), ("-0.5", "0"), ("0", "-1"), ("100", "0"), ("0", "50")):
+            with self.assertRaises(CuError):
+                parse_xy(*bad, st)
+
+        with mock.patch("cu_pkg.input_ops.require_state", return_value=st):
+            for fn, args in (
+                (input_ops.cmd_click, ["-1", "10"]),
+                (input_ops.cmd_move, ["-1", "10"]),
+                (input_ops.cmd_drag, ["-1", "10", "5", "5"]),
+                (input_ops.cmd_scroll, ["1", "--at", "-1,10"]),
+                (input_ops.cmd_click, ["100", "10"]),
+            ):
+                with self.assertRaises(CuError):
+                    fn(args)
+
+        with mock.patch("cu_pkg.input_ops.require_state", return_value=st), \
+             mock.patch("cu_pkg.input_ops.run", return_value=mock.Mock(returncode=0, stderr="")) as m_run, \
+             mock.patch("cu_pkg.input_ops.time.sleep"):
+            for val, repeat, btn in (("0.4", "1", "5"), ("1.5", "2", "5"), ("1.9", "2", "5"), ("2.5", "3", "5"), ("-0.4", "1", "4")):
+                m_run.reset_mock()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    input_ops.cmd_scroll([val])
+                self.assertEqual(
+                    m_run.call_args.args[0],
+                    ["xdotool", "click", "--repeat", repeat, "--delay", "40", btn],
+                )
+
+        with mock.patch("cu_pkg.api.input_ops.cmd_scroll") as m_scroll:
+            Session("s-scr01").scroll(1.5)
+            self.assertEqual(m_scroll.call_args.args[0], ["1.5"])
+
+        with tempfile.TemporaryDirectory() as td:
+            ref_png = Path(td) / "ref.png"
+            base_bytes = io.BytesIO()
+            from PIL import Image
+
+            Image.new("RGB", (80, 60), (30, 30, 30)).save(ref_png, "PNG")
+            Image.new("RGB", (80, 60), (30, 30, 30)).save(base_bytes, "PNG")
+            existing = Path(td) / "existing.png"
+            existing.write_bytes(b"keep-me")
+            nested = Path(td) / "nested" / "sub" / "out.png"
+            st_shot = {"display": ":99", "width": 80, "height": 60}
+            with mock.patch.dict(os.environ, {"CU_STATE_DIR": f"{td}/s", "CU_CACHE_DIR": f"{td}/c"}, clear=False), \
+                 mock.patch("cu_pkg.vision.require_state", return_value=st_shot), \
+                 mock.patch("cu_pkg.vision.capture_root_png_bytes", return_value=base_bytes.getvalue()):
+                for target in (existing, nested):
+                    out_s = io.StringIO()
+                    with contextlib.redirect_stdout(out_s):
+                        vision.cmd_shot(["--diff-against", str(ref_png), "-o", str(target)])
+                    self.assertIn("[unchanged]", out_s.getvalue())
+                    self.assertIn("(no output written)", out_s.getvalue())
+                self.assertEqual(existing.read_bytes(), b"keep-me")
+                self.assertFalse(nested.parent.exists())
+
+        with tempfile.TemporaryDirectory() as td:
+            ef = Path(td) / "launch.env"
+            ef.write_text("PLAIN=fromfile\nONLY_FILE=1\n", encoding="utf-8")
+            env_patch = {
+                "CU_STATE_DIR": f"{td}/state",
+                "CU_CACHE_DIR": f"{td}/cache",
+                "STEAM_COMPAT_X": "yes",
+                "OTHER_SECRET": "no",
+            }
+            fake = {"pid": 7, "cmd": "true", "window": None}
+            with mock.patch.dict(os.environ, env_patch, clear=False), \
+                 mock.patch("cu_pkg.api.input_ops.launch_app", return_value=fake) as m_launch:
+                res = Session("s-env01").launch(
+                    ["true"],
+                    wait=False,
+                    env_file=str(ef),
+                    inherit_env=["STEAM_COMPAT_*"],
+                    audio="null",
+                    env={"PLAIN": "override", "PULSE_SERVER": "unix:/tmp/pulse"},
+                )
+                self.assertEqual(res, fake)
+                extra = m_launch.call_args.kwargs["extra_env"]
+                self.assertEqual(extra["STEAM_COMPAT_X"], "yes")
+                self.assertEqual(extra["ONLY_FILE"], "1")
+                self.assertEqual(extra["PLAIN"], "override")
+                self.assertEqual(extra["SDL_AUDIODRIVER"], "dummy")
+                self.assertEqual(extra["PULSE_SERVER"], "unix:/tmp/pulse")
+                self.assertNotIn("OTHER_SECRET", extra)
+            with mock.patch.dict(os.environ, env_patch, clear=False), \
+                 mock.patch("cu_pkg.api.input_ops.launch_app", return_value=fake):
+                with self.assertRaises(CuError):
+                    Session("s-env02").launch(["true"], wait=False, env_file=str(Path(td) / "missing.env"))
+
+        repo_skill = ROOT / "skills" / "computer-use"
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch("cu_pkg.core.sys.prefix", td):
+                self.assertEqual(installed_skill_dir(), repo_skill)
+            share_skill = Path(td) / "share" / "cu-headless" / "skills" / "computer-use"
+            share_skill.mkdir(parents=True)
+            (share_skill / "SKILL.md").write_text("---\nname: computer-use\n---\n", encoding="utf-8")
+            fake_pkg = Path(td) / "site" / "cu_pkg"
+            fake_pkg.mkdir(parents=True)
+            fake_core = fake_pkg / "core.py"
+            fake_core.write_text("", encoding="utf-8")
+            with mock.patch("cu_pkg.core.__file__", str(fake_core)), mock.patch("cu_pkg.core.sys.prefix", td):
+                self.assertEqual(installed_skill_dir(), share_skill)
+            # Source checkout still wins even if a stale installed share path exists
+            with mock.patch("cu_pkg.core.sys.prefix", td):
+                self.assertEqual(installed_skill_dir(), repo_skill)
+
+        out_sp = io.StringIO()
+        with mock.patch("cu_pkg.cli.installed_skill_dir", return_value=repo_skill), contextlib.redirect_stdout(out_sp):
+            cli.cmd_skill_path([])
+        self.assertEqual(out_sp.getvalue().strip(), str(repo_skill))
+        with self.assertRaises(CuError):
+            cli.cmd_skill_path(["extra"])
+        r_sp = subprocess.run([str(ROOT / "cu-headless"), "skill-path"], capture_output=True, text=True, check=True)
+        self.assertEqual(Path(r_sp.stdout.strip()), repo_skill)
+        self.assertTrue((Path(r_sp.stdout.strip()) / "SKILL.md").is_file())
 
     def test_cli_version(self):
         import re

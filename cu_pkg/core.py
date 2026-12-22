@@ -10,8 +10,10 @@ import os
 import pwd
 import re
 import secrets
+import site
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -585,9 +587,36 @@ def parse_xy(sx: str, sy: str, st: dict) -> tuple[int, int]:
         die(f"coordinates must be finite numbers: {sx}, {sy}")
     x, y = int(fx), int(fy)
     w, h = st.get("width", DEFAULT_SIZE[0]), st.get("height", DEFAULT_SIZE[1])
-    if x < 0 or y < 0 or x >= w or y >= h:
-        warn(f"coordinates ({x},{y}) outside display bounds {w}x{h}")
+    if fx < 0 or fy < 0 or x < 0 or y < 0 or x >= w or y >= h:
+        die(
+            f"coordinates ({sx},{sy}) outside display bounds {w}x{h} "
+            f"(valid: 0..{w - 1}, 0..{h - 1})"
+        )
     return x, y
+
+
+def installed_skill_dir() -> Path:
+    """Locate the computer-use skill: source checkout, wheel data-files, then user/system prefixes."""
+    candidates = [
+        Path(__file__).resolve().parent.parent / "skills" / "computer-use",
+        Path(sys.prefix) / "share" / "cu-headless" / "skills" / "computer-use",
+    ]
+    try:
+        data_dir = sysconfig.get_path("data")
+        if data_dir:
+            candidates.append(Path(data_dir) / "share" / "cu-headless" / "skills" / "computer-use")
+    except Exception:
+        pass
+    try:
+        user_base = site.getuserbase()
+        if user_base:
+            candidates.append(Path(user_base) / "share" / "cu-headless" / "skills" / "computer-use")
+    except Exception:
+        pass
+    for candidate in candidates:
+        if (candidate / "SKILL.md").is_file():
+            return candidate
+    die("installed skill not found; reinstall cu-headless")
 
 
 def wid_hex(wid: str) -> str:

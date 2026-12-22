@@ -5,7 +5,7 @@ import os
 import sys
 
 from . import __version__, a11y, api, desktop, input_ops, vision
-from .core import CuError, validate_session
+from .core import CuError, die, installed_skill_dir, validate_session
 
 HELP_TEXT = f"""cu-headless {__version__} (alias: cu): isolated headless X11 + AT-SPI computer-use CLI.
 
@@ -24,6 +24,7 @@ Lifecycle & diagnostics:
   sessions [--json]           List active headless sessions
   logs [app|xvfb|openbox|atspi] [-n 40]
   doctor [--json]
+  skill-path                  Print installed skill directory (for agent skill symlinks)
 
 Apps & windows:
   launch [--wait] [--timeout S] [--cwd DIR] [--env KEY=VAL] [--env-file PATH] [--inherit-env PAT] [--audio host|null] [--shell] [--] <cmd...>
@@ -58,6 +59,12 @@ Read-only host inspection (optional, niri + grim):
   hostshot [-o PATH] [--crop x,y,w,h] [--scale S]"""
 
 
+def cmd_skill_path(args: list[str]):
+    if args:
+        die("usage: cu skill-path")
+    print(installed_skill_dir())
+
+
 COMMANDS = {
     "start": desktop.cmd_start,
     "stop": desktop.cmd_stop,
@@ -88,6 +95,7 @@ COMMANDS = {
     "batch": input_ops.cmd_batch,
     "run": api.cmd_run,
     "ocr": vision.cmd_ocr,
+    "skill-path": cmd_skill_path,
 }
 
 

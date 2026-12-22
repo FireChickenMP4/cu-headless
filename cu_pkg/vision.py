@@ -388,7 +388,7 @@ def _handle_diff_shot(
             curr_sub = curr_img.crop((cx1, cy1, cx2, cy2))
             sub_box = compute_diff_box(prev_sub, curr_sub, pad=pad)
             if sub_box is None:
-                print(f"[unchanged] display={sw}x{sh} crop={cx1},{cy1},{cx2 - cx1},{cy2 - cy1}")
+                print(f"[unchanged] display={sw}x{sh} crop={cx1},{cy1},{cx2 - cx1},{cy2 - cy1} (no output written)")
                 return
             # Map the sub-region box back to global display coordinates
             ox, oy = cx1 + sub_box[0], cy1 + sub_box[1]
@@ -397,7 +397,7 @@ def _handle_diff_shot(
         else:
             box = compute_diff_box(prev_img, curr_img, pad=pad)
             if box is None:
-                print(f"[unchanged] display={sw}x{sh}")
+                print(f"[unchanged] display={sw}x{sh} (no output written)")
                 return
             x1, y1, x2, y2 = box
             ox, oy, cw, ch = x1, y1, x2 - x1, y2 - y1
@@ -497,11 +497,9 @@ def cmd_shot(args: list[str]):
             die(f"shot --crop does not accept negative offsets: {crop}")
 
     p = paths()
-    p.shots_dir.mkdir(parents=True, exist_ok=True)
     is_auto = out is None
     if out is None:
         out = p.shots_dir / f"shot-{int(time.time() * 1000)}.png"
-    out.parent.mkdir(parents=True, exist_ok=True)
 
     if use_diff:
         _handle_diff_shot(
@@ -546,12 +544,14 @@ def cmd_shot(args: list[str]):
         raw_bytes = capture_root_png_bytes(st)
         if not no_baseline:
             atomic_write_bytes(p.last_shot_file, raw_bytes)
+        out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(raw_bytes)
     else:
         cmd = ["import", "-display", st["display"], "-window", target_win]
         if crop_box is not None:
             cx, cy, cw, ch = crop_box
             cmd += ["-crop", f"{cw}x{ch}+{cx}+{cy}", "+repage"]
+        out.parent.mkdir(parents=True, exist_ok=True)
         cmd.append(f"png:{out}")
         r = run(cmd, env=iso_env(st), timeout=20)
         if r.returncode != 0:
